@@ -24,10 +24,12 @@ def version_site(site, revision):
     destination.mkdir(parents=True)
     for source in site.glob('*.js'):
         shutil.copy2(source, destination / source.name)
-    for name in ('devices', 'stages', 'transports', 'assets', 'export'):
-        if (site / name).is_dir():
-            shutil.copytree(site / name, destination / name,
-                            ignore=shutil.ignore_patterns('wasm') if name == 'export' else None)
+    # Every folder the site publishes (the workflow has already removed the
+    # tests, docs and tools), so a module folder new to the page (recipes/,
+    # say) is never left behind at the unversioned root.
+    for folder in sorted(p for p in site.iterdir() if p.is_dir() and p.name not in ('releases', 'desktop')):
+        shutil.copytree(folder, destination / folder.name,
+                        ignore=shutil.ignore_patterns('wasm', 'hevc-wasm') if folder.name == 'export' else None)
     html = html.replace(entry, f'<script type="module" src="{prefix}/app.js"></script>')
     # Export (export/): its module and styles, from the same revision.
     for unversioned in ('<script type="module" src="export/export-view.js"></script>',
