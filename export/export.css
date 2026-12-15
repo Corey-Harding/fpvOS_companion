@@ -161,3 +161,14 @@ button.dvr-export-go[data-busy="true"] .dvr-go-main, button.dvr-export-go[data-b
   .dvr-edit-body { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 24px; align-items: start; }
   .dvr-edit-side { margin-top: 12px; position: sticky; top: 16px; }
 }
+
+/* the recording's details: the JSON track's header, the gyro, the readings */
+.dvr-details { margin-top: 12px; }
+.dvr-facts { display: grid; grid-template-columns: max-content 1fr; gap: 3px 12px; margin: 4px 0 0; font-size: 12.5px; }
+.dvr-facts dt { color: var(--quiet); }
+.dvr-facts dd { margin: 0; overflow-wrap: anywhere; }
+#dvr-settings-text { font-size: 12.5px; margin-top: 6px; }
+#dvr-settings-text pre { max-height: 160px; overflow: auto; margin: 6px 0 0; padding: 8px; border-radius: 6px; background: var(--sunk); font-size: 11.5px; }
+.dvr-data-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
+.dvr-badge.gyro { color: var(--text); }
+#export-result .export-tracks { display: block; margin-top: 4px; opacity: 0.85; }

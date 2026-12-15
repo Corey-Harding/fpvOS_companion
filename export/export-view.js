@@ -4,16 +4,22 @@
 //     Pro), with its thumbnail, or in a folder; deleted from the card one by
 //     one or a selection at a time;
 //   - one clicked is copied to this computer, with its progress;
-//   - then the editor: played with its HUD over it (the receiver's own
-//     renderer, hud.js; decoded in software, soft-player.js, where the
-//     browser cannot play it), trimmed, HUD on or off, and exported:
+//   - then the editor: played with its HUD over it (a unified recording's
+//     overlay track, overlay.js; for one from before, the receiver's own
+//     renderer from the sidecar, hud.js; decoded in software, soft-player.js,
+//     where the browser cannot play it), its details (the JSON track's
+//     header, the gyro, saved as .gcsv or CSV), trimmed, HUD on or off, and exported:
 //     re-encoded with WebCodecs (pipeline.js, in a worker) and saved on this
 //     computer.
 // Self-contained: the shared page has only its card and <div id="dvr">.
 import { readRecording } from './mp4-demux.js';
 import { TelemetryReader, telemetryName } from './telemetry.js';
 import { Hud } from './hud.js';
-import { capabilities, defaultBitrate, exportName, hasWebCodecs } from './pipeline.js';
+import { capabilities, defaultBitrate, exportName, hasWebCodecs, hudSource } from './pipeline.js';
+import { OverlayReader } from './overlay.js';
+import { readGpmf, gcsv } from './gpmf.js';
+import { readHeader, readMeta, readingsCsv, headerFacts } from './meta.js';
+import { TRACK_LABEL } from './tracks.js';
 import { copyToComputer, forgetCopies } from './copies.js';
 import { SoftPlayer } from './soft-player.js';
 import { filmstrip } from './filmstrip.js';
@@ -33,7 +39,8 @@ const fetchAsset = async (f) => {
 // A recording: {name, size, video: File|null, telemetry: File|null, hasTelemetry,
 //   remote: {video, telemetry}: HttpFile|null, rec, error, caps,
 //   recording (being written), durationS (the receiver's list's),
-//   edit: {hud, bf, startUs, endUs}}
+//   edit: {hud, bf, startUs, endUs, touched (the HUD switched by hand)},
+//   header (the JSON track's), gyro (readGpmf's, for the details)}
 const state = {
   screen: 'list',   // 'list', 'copy' or 'edit'
   recordings: [],
@@ -153,6 +160,20 @@ function html() {
         </div>
       </div>
     </div>
+    <div class="dvr-sheet dvr-details" id="dvr-details" hidden>
+      <div class="dvr-rows">
+        <div class="dvr-row dvr-row-stack" id="dvr-facts-row"><div class="dvr-row-text"><b>Recording</b><dl id="dvr-facts" class="dvr-facts"></dl>
+          <details id="dvr-settings-text" hidden><summary>Receiver settings</summary><pre></pre></details></div></div>
+        <div class="dvr-row dvr-row-stack" id="dvr-gyro-row" hidden>
+          <div class="dvr-row-text"><b>Gyro</b><small id="dvr-gyro"></small></div>
+          <div class="dvr-data-buttons"><button type="button" id="dvr-gcsv" class="pill">Save .gcsv</button></div>
+        </div>
+        <div class="dvr-row dvr-row-stack" id="dvr-readings-row" hidden>
+          <div class="dvr-row-text"><b>Flight data</b><small id="dvr-readings">The recorded readings, a column each</small></div>
+          <div class="dvr-data-buttons"><button type="button" id="dvr-csv" class="pill">Save CSV</button></div>
+        </div>
+      </div>
+    </div>
     <div id="export-result" hidden></div>
     <div class="dvr-foot">
       <button id="export-cancel" class="link" hidden>Cancel</button>
@@ -225,8 +246,17 @@ function collect(files, source) {
   show(out, 'files', source);
 }
 function item(r) {
-  return { remote: null, rec: null, error: '', caps: null, recording: false, durationS: 0,
-    edit: { hud: r.hasTelemetry, bf: false, startUs: 0, endUs: Infinity }, ...r };
+  return { remote: null, rec: null, error: '', caps: null, recording: false, durationS: 0, header: undefined, gyro: undefined,
+    edit: { hud: r.hasTelemetry, bf: false, startUs: 0, endUs: Infinity, touched: false }, ...r };
+}
+// Where its HUD comes from: 'overlay' (the unified recording's track),
+// 'telemetry' (the sidecar, a recording from before), or null.
+const hudOf = (r) => hudSource(r.rec, r.hasTelemetry ? (r.telemetry || r.remote?.telemetry || true) : null);
+// Its index read: the HUD on by default where it has one.
+function indexed(r) {
+  if (!r.rec || r.rec.fragmented) return;
+  r.edit.endUs = Math.min(r.edit.endUs, r.rec.durationUs);
+  if (!r.edit.touched) r.edit.hud = !!hudOf(r);
 }
 function show(recordings, kind, source) {
   state.copying?.abort();
@@ -254,7 +284,7 @@ async function readIndexes(list) {
     // a recording being copied or opened goes first: wait for it
     while (state.copying) await new Promise((ok) => setTimeout(ok, 200));
     try { r.rec = await readRecording(r.video ?? r.remote.video); } catch (e) { r.error = e.message; }
-    if (r.rec && !r.rec.fragmented) r.edit.endUs = r.rec.durationUs;
+    indexed(r);
     if (state.recordings === list && state.screen === 'list') renderList();
   }
 }
@@ -289,7 +319,7 @@ function card(r, receiver) {
   const length = r.rec ? (r.rec.fragmented ? 'unfinished' : duration(r.rec.durationUs)) : r.durationS ? duration(r.durationS * 1e6) : r.error ? '—' : '…';
   const format = fps ? `${r.rec.height}p${fps} ${r.rec.codec === 'hevc' ? 'H.265' : 'H.264'}` : '';
   el.innerHTML = `
-    <div class="dvr-thumb"><span class="dvr-badges">${r.recording ? '<span class="dvr-badge rec">Recording</span>' : ''}${r.hasTelemetry ? '<span class="dvr-badge">HUD</span>' : ''}</span>
+    <div class="dvr-thumb"><span class="dvr-badges">${r.recording ? '<span class="dvr-badge rec">Recording</span>' : ''}${r.hasTelemetry || r.rec?.tracks?.overlay ? '<span class="dvr-badge">HUD</span>' : ''}${r.rec?.tracks?.gpmf ? '<span class="dvr-badge gyro" title="Gyro data: Gyroflow-ready">Gyro</span>' : ''}</span>
       <span class="dvr-length">${esc(length)}</span></div>
     <div class="dvr-info">
       <b>${esc(when(r.name) || r.name)}</b>
@@ -585,7 +615,7 @@ async function edit(r) {
   canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height);
   const token = ++previewToken;
   if (!r.rec && !r.error) {
-    try { r.rec = await readRecording(r.video); r.edit.endUs = Math.min(r.edit.endUs, r.rec.durationUs); } catch (e) { r.error = e.message; }
+    try { r.rec = await readRecording(r.video); indexed(r); } catch (e) { r.error = e.message; }
   }
   if (token !== previewToken) return;
   const rec = r.rec;
@@ -594,8 +624,10 @@ async function edit(r) {
   renderSwitches(r);
   renderTrim();
   const bad = problem(r);
-  $('export-preview-note').textContent = bad || (!r.hasTelemetry ? 'No HUD data beside this recording: it is exported without the HUD.' : '');
+  $('export-preview-note').textContent = bad || (!hudOf(r) ? (r.rec?.tracks ? 'This recording has no HUD track: it is exported without the HUD.'
+    : 'No HUD data beside this recording: it is exported without the HUD.') : '');
   $('export-go').disabled = true;
+  renderDetails(r, token);
   if (bad) return;
   startPreview(r, token);
   renderStrip(r);
@@ -603,12 +635,63 @@ async function edit(r) {
 }
 
 function renderSwitches(r) {
-  const busy = !!state.exporting;
-  setSwitch('dvr-hud', r.edit.hud, busy || !r.hasTelemetry);
-  $('dvr-hud-sub').textContent = r.hasTelemetry ? 'The flight data, drawn in as the goggles show it' : `No HUD data: ${telemetryName(r.name)} is not beside it`;
-  setSwitch('export-bf', r.edit.bf, busy || !r.edit.hud);
+  const busy = !!state.exporting, source = hudOf(r), overlay = source === 'overlay';
+  setSwitch('dvr-hud', r.edit.hud, busy || !source);
+  $('dvr-hud-sub').textContent = overlay ? 'Recorded as the goggles drew it, drawn in'
+    : source ? 'The flight data, drawn in as the goggles show it'
+    : r.rec?.tracks ? 'No HUD: the receiver recorded none with it' : `No HUD data: ${telemetryName(r.name)} is not beside it`;
+  // a recorded overlay is pixels: what it shows was chosen on the receiver
+  setSwitch('export-bf', overlay ? false : r.edit.bf, busy || !r.edit.hud || overlay);
+  $('export-bf').closest('.dvr-row').hidden = overlay;
+  $('export-settings').closest('.dvr-row').hidden = overlay;
   for (const id of ['export-codec', 'export-quality']) for (const b of $(id).querySelectorAll('button')) b.disabled = busy;
   for (const id of ['export-settings', 'dvr-start', 'dvr-end', 'dvr-handle-start', 'dvr-handle-end', 'dvr-trim-reset']) $(id).disabled = busy;
+}
+
+// The details: the JSON track's header (build, start, receiver, air unit,
+// settings), the gyro (Gyroflow-ready, .gcsv), the readings (CSV).
+async function renderDetails(r, token) {
+  const tracks = r.rec?.tracks;
+  $('dvr-details').hidden = !tracks || !(tracks.meta || tracks.gpmf);
+  if ($('dvr-details').hidden) return;
+  if (tracks.meta && r.header === undefined) r.header = await readHeader(r.video, tracks.meta);
+  if (tracks.gpmf && r.gyro === undefined) r.gyro = await readGpmf(r.video, tracks.gpmf).catch((e) => ({ error: e.message }));
+  if (token !== previewToken) return;
+  const facts = headerFacts(r.header);
+  $('dvr-facts').innerHTML = facts.length ? facts.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')
+    : `<dd>${tracks.meta ? 'No header in its metadata track' : 'No metadata track'}</dd>`;
+  const settings = typeof r.header?.settings === 'string' ? r.header.settings : '';
+  $('dvr-settings-text').hidden = !settings;
+  $('dvr-settings-text').querySelector('pre').textContent = settings;
+  $('dvr-gyro-row').hidden = !tracks.gpmf;
+  const g = r.gyro?.streams?.GYRO;
+  if (tracks.gpmf) {
+    const rate = g && g.count > 1 ? Math.round((g.count - 1) / ((g.t[g.count - 1] - g.t[0]) / 1e6)) : 0;
+    $('dvr-gyro').textContent = r.gyro?.error ? `Unreadable: ${r.gyro.error}`
+      : g ? `${g.count.toLocaleString('en-US')} samples at ${rate} Hz${r.gyro.streams.ACCL ? ', with the accelerometer' : ''}. This MP4 is Gyroflow-ready: open it in Gyroflow as it is, or save the gyro as a .gcsv.`
+      : 'No gyroscope stream in it.';
+    $('dvr-gcsv').disabled = !g;
+  }
+  $('dvr-readings-row').hidden = !tracks.meta;
+}
+const stem = (name) => name.replace(/\.mp4$/i, '');
+function saveText(text, name, type) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+// The gyro as Gyroflow's .gcsv; the readings as CSV. Returned as text (the browser check).
+async function gyroCsv(r) {
+  r.gyro ??= await readGpmf(r.video, r.rec.tracks.gpmf);
+  r.header ??= r.rec.tracks.meta ? await readHeader(r.video, r.rec.tracks.meta) : null;
+  return gcsv(r.gyro, r.header, { videoName: r.name });
+}
+async function readingsText(r) {
+  return readingsCsv((await readMeta(r.video, r.rec.tracks.meta)).readings);
 }
 function renderTrim() {
   const r = state.current, rec = r?.rec;
@@ -661,8 +744,9 @@ async function startPreview(r, token) {
   const ctx = canvas.getContext('2d');
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   canvas.hidden = !r.edit.hud;
-  let tr = null;
-  if (r.edit.hud) {
+  let tr = null, ov = null;
+  if (r.edit.hud && hudOf(r) === 'overlay') ov = new OverlayReader(r.video, rec.tracks.overlay);
+  else if (r.edit.hud) {
     try {
       state.previewHud = state.previewHud || await Hud.load(fetchAsset);
       await state.previewHud.start(rec.width, rec.height, { settings: settingsFor(r) });
@@ -679,7 +763,7 @@ async function startPreview(r, token) {
   if (token !== previewToken) return;
   const hud = state.previewHud;
   video.src = URL.createObjectURL(r.video);
-  let busy = false, wanted = null;
+  let busy = false, wanted = null, drawnOnce = false;
   const soft = () => state.soft?.token === token ? state.soft : null;
   // The HUD of the picture shown, drawn for its time (requestVideoFrameCallback
   // gives the picture's own media time; timeupdate where there is none).
@@ -688,12 +772,24 @@ async function startPreview(r, token) {
     renderTransport(t0);
     // playing past the trim's end: stop there (the software player stops itself)
     if (!soft() && !video.paused && t0 * 1e6 >= r.edit.endUs) { video.pause(); video.currentTime = r.edit.endUs / 1e6; }
-    if (!tr) return;
+    if (!tr && !ov) return;
     if (busy) { wanted = t0; return; }
     busy = true;
     try {
       for (let t = t0; t !== null; t = wanted, wanted = null) {
         const us = Math.max(0, Math.round(t * 1e6));
+        if (ov) {
+          // the recorded layers, composited (drawn again only when they change)
+          const at = ov.state.version;
+          await ov.at(us);
+          if (token !== previewToken) return;
+          if (at !== ov.state.version || !drawnOnce) {
+            ctx.clearRect(0, 0, rec.width, rec.height);
+            ov.state.draw(ctx);
+            drawnOnce = true;
+          }
+          continue;
+        }
         hud.sample(await tr.at(us));
         const px = hud.frame(us);
         if (token !== previewToken) return;
@@ -921,7 +1017,7 @@ async function exportCurrent({ toMemory = false, decode = 'auto' } = {}) {
     };
     worker.onerror = (e) => resolve({ ok: false, message: e.message || 'the export stopped' });
     worker.postMessage({ type: 'export', id: r.name, video: r.video, telemetry: r.telemetry, handle, codec, encoder,
-      withHud: r.edit.hud, settings: r.edit.hud ? settingsFor(r) : null,
+      withHud: r.edit.hud, hudSource: r.edit.hud ? hudOf(r) : null, settings: r.edit.hud && hudOf(r) === 'telemetry' ? settingsFor(r) : null,
       startUs: trimmed(r) ? r.edit.startUs : 0, endUs: trimmed(r) ? r.edit.endUs : Infinity, decode });
   });
   worker.terminate();
@@ -939,6 +1035,15 @@ async function exportCurrent({ toMemory = false, decode = 'auto' } = {}) {
     ? `Exported ${name}: ${size(res.bytes)}, ${res.pictures} pictures in ${res.seconds.toFixed(1)} s (${(keptUs(r) / 1e6 / res.seconds).toFixed(1)}× real time${res.decoder === 'software' ? ', decoded in software' : ''})${handle ? ', saved.' : '.'}`
     : /canceled/i.test(res.message) ? 'Export canceled.' : `Export failed: ${res.message}`;
   result.textContent = message;
+  // the data tracks: kept in the copy, or left out and why
+  const t = res.ok && res.tracks;
+  if (t && (t.kept.length || t.dropped.length)) {
+    const p = document.createElement('small');
+    p.className = 'export-tracks';
+    p.textContent = [t.kept.length ? `Kept in it: ${t.kept.map((k) => TRACK_LABEL[k]).join(', ')}${t.kept.includes('gpmf') ? ' (Gyroflow-ready)' : ''}.` : '',
+      ...t.dropped.map((d) => `${TRACK_LABEL[d.kind][0].toUpperCase()}${TRACK_LABEL[d.kind].slice(1)} not kept: ${d.why}.`)].filter(Boolean).join(' ');
+    result.append(p);
+  }
   if (res.ok && res.blob) {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(res.blob);
@@ -948,7 +1053,7 @@ async function exportCurrent({ toMemory = false, decode = 'auto' } = {}) {
     result.append(' ', a);
     if (!toMemory) a.click();
   }
-  state.last = { ok: res.ok, message, blob: res.blob || null, decoder: res.decoder || null, seconds: res.seconds, pictures: res.pictures };
+  state.last = { ok: res.ok, message, blob: res.blob || null, decoder: res.decoder || null, seconds: res.seconds, pictures: res.pictures, tracks: res.tracks || null };
   return state.last;
 }
 
@@ -1000,7 +1105,9 @@ function init() {
   $('dvr-delete-selected').addEventListener('click', () => deleteRecordings(state.recordings.filter((r) => state.selected.has(r.name))));
   $('dvr-copy-cancel').addEventListener('click', () => { $('dvr-copy-cancel').textContent = 'Cancel'; toList(); });
   const cur = () => state.current;
-  $('dvr-hud').addEventListener('click', () => { cur().edit.hud = !cur().edit.hud; edit(cur()); });
+  $('dvr-hud').addEventListener('click', () => { cur().edit.hud = !cur().edit.hud; cur().edit.touched = true; edit(cur()); });
+  $('dvr-gcsv').addEventListener('click', async () => saveText(await gyroCsv(cur()), `${stem(cur().name)}.gcsv`, 'text/csv'));
+  $('dvr-csv').addEventListener('click', async () => saveText(await readingsText(cur()), `${stem(cur().name)}-data.csv`, 'text/csv'));
   $('export-bf').addEventListener('click', () => { cur().edit.bf = !cur().edit.bf; edit(cur()); });
   for (const id of ['export-codec', 'export-quality']) {
     $(id).addEventListener('click', (e) => {
@@ -1060,7 +1167,7 @@ export function openFiles(files, source = 'Files') {
 export const openByName = (name) => openRecording(state.recordings.find((r) => r.name === name));
 export function editCurrent({ hud, bf, startUs, endUs } = {}) {
   const r = state.current;
-  if (hud !== undefined) r.edit.hud = hud;
+  if (hud !== undefined) { r.edit.hud = hud; r.edit.touched = true; }
   if (bf !== undefined) r.edit.bf = bf;
   if (startUs !== undefined || endUs !== undefined) setTrimUs(r, startUs ?? r.edit.startUs, endUs ?? r.edit.endUs);
   return edit(r);
@@ -1082,3 +1189,10 @@ export const previewSeek = (s) => seekPreview(s);
 // The software player forced (as when the browser's decoder fails), for the browser check.
 export const previewInSoftware = () => $('export-video').onerror?.();
 export const deleteByName = (...names) => deleteRecordings(state.recordings.filter((r) => names.includes(r.name)));
+// The details and the data saved from them, for the browser check.
+export const details = () => ({ shown: !$('dvr-details').hidden, facts: [...$('dvr-facts').querySelectorAll('dt')].map((d) => [d.textContent, d.nextElementSibling?.textContent]),
+  settings: $('dvr-settings-text').hidden ? null : $('dvr-settings-text').querySelector('pre').textContent,
+  gyro: $('dvr-gyro-row').hidden ? null : $('dvr-gyro').textContent, readings: !$('dvr-readings-row').hidden,
+  hudSub: $('dvr-hud-sub').textContent, bfShown: !$('export-bf').closest('.dvr-row').hidden });
+export const gyroText = () => gyroCsv(state.current);
+export const readingsCsvText = () => readingsText(state.current);

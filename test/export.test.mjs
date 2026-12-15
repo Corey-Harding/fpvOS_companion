@@ -553,3 +553,272 @@ test('export: a damaged recording in software, asked for: all its pictures', asy
     assert.equal(fake.decodes, 0);
   } finally { fake.restore(); }
 });
+
+// ---------------------------------------------------------------------------
+// The unified recording (docs-notes/kestrel-mp4-format.md): one MP4, its data
+// tracks found by sample entry and mime. The synthetic one is the H.265
+// sample with GPMF, overlay and JSON tracks written as the spec says
+// (test/unified-sample.mjs); sd-unified.mp4 is a real SteadyDigital flight
+// remuxed by kestrel_remux.py (SD_UNIFIED, else its scratch path; skipped
+// when it is not there).
+import { existsSync } from 'node:fs';
+import { readSample, trackUs } from '../export/mp4-demux.js';
+import { readGpmf, parseSample as parseGpmf, gcsv, cutGpmf, scaled } from '../export/gpmf.js';
+import { readHeader, readMeta, readingsCsv, headerFacts, cutMeta, readAllSamples } from '../export/meta.js';
+import { OverlayReader, OverlayState, parseOverlaySample, encodeOverlaySample, joinOverlaySamples, OP } from '../export/overlay.js';
+import { writeTracks } from '../export/tracks.js';
+import { hudSource } from '../export/pipeline.js';
+import { UNIFIED, makeUnified, expectedAt, overlayScript, HEADER, readingsScript, argb, GYRO_SCAL } from './unified-sample.mjs';
+
+const SD_UNIFIED = process.env.SD_UNIFIED || '/private/tmp/claude-501/s/053910950370/scratchpad/sd-unified.mp4';
+const black = () => { const px = new Uint8ClampedArray(1920 * 1080 * 4); for (let i = 3; i < px.length; i += 4) px[i] = 255; return px; };
+const pixel = (px, x, y) => { const i = (y * 1920 + x) * 4; return [px[i], px[i + 1], px[i + 2]]; };
+function checkComposite(state, t, msg = '') {
+  const px = state.composite(black(), 1920, 1080);
+  for (const [x, y, c] of expectedAt(t)) assert.deepEqual(pixel(px, x, y), c, `${msg} t=${t} at ${x},${y}`);
+}
+
+test('unified: the committed synthetic recording is what unified-sample.mjs makes', async () => {
+  const made = await makeUnified(await readFile(fixture(HEVC)));
+  assert.deepEqual(new Uint8Array(await readFile(fixture(UNIFIED))), made);
+});
+
+test('unified: the tracks found by sample entry and mime; video as before', async () => {
+  const f = await blob(UNIFIED);
+  const rec = await readRecording(f);
+  const plain = await readRecording(await blob(HEVC));
+  assert.deepEqual([rec.codec, rec.count, rec.durationUs, rec.width], [plain.codec, plain.count, plain.durationUs, plain.width]);
+  assert.deepEqual(Object.fromEntries(Object.entries(rec.tracks).map(([k, t]) => [k, [t.id, t.samples.length, t.timescale, t.handler]])),
+    { gpmf: [2, 3, 90000, 'meta'], overlay: [3, 6, 90000, 'meta'], meta: [4, 30, 90000, 'meta'] });
+  assert.equal(rec.tracks.overlay.mime, 'application/vnd.fpvos.overlay');
+  assert.equal(rec.tracks.meta.mime, 'application/vnd.fpvos.meta+json');
+  assert.deepEqual(rec.tracks.overlay.samples.map((_, i) => trackUs(rec.tracks.overlay, i)), [0, 500000, 1000000, 1500000, 2000000, 2500000]);
+  // the video's pictures, byte for byte the sample's
+  const a = new Uint8Array(await f.arrayBuffer()), b = new Uint8Array(await readFile(fixture(HEVC)));
+  for (const i of [0, 59, 179]) assert.deepEqual(a.subarray(rec.samples[i].offset, rec.samples[i].offset + rec.samples[i].size),
+    b.subarray(plain.samples[i].offset, plain.samples[i].offset + plain.samples[i].size));
+  // recordings from before: no tracks; the HUD's source
+  assert.deepEqual(plain.tracks, { gpmf: null, meta: null, overlay: null });
+  assert.equal(hudSource(rec, null), 'overlay');
+  assert.equal(hudSource(plain, {}), 'telemetry');
+  assert.equal(hudSource(plain, null), null);
+  // a 'mett' track with a mime nobody knows is passed over
+  const other = await makeUnified(await readFile(fixture(HEVC)), { gpmf: false, overlay: false });
+  const bytes = new Uint8Array(other), at = Buffer.from(bytes).indexOf('application/vnd.fpvos.meta+json');
+  bytes[at + 12] = 'x'.charCodeAt(0);
+  assert.equal((await readRecording(new Blob([bytes]))).tracks.meta, null);
+});
+
+test('unified: the JSON track: the header, the readings, the details, the CSV', async () => {
+  const f = await blob(UNIFIED);
+  const rec = await readRecording(f);
+  assert.deepEqual(await readHeader(f, rec.tracks.meta), HEADER);
+  const m = await readMeta(f, rec.tracks.meta);
+  assert.equal(m.readings.length, 29);
+  assert.deepEqual(m.readings[0], { us: 100000, data: readingsScript()[0].data });
+  const facts = Object.fromEntries(headerFacts(m.header));
+  assert.equal(facts.Build, HEADER.build);
+  assert.ok(facts.Started);
+  assert.equal(facts.Receiver, 'ascent-vrx');
+  assert.match(facts['Air unit'], /^Ascent Lite · IMX415 · radio 1\.4\.2 · camera 180° · readout 15\.23 ms/);
+  assert.equal(headerFacts({ ...HEADER, clock_valid: false }).some(([k]) => k === 'Started'), false);
+  const csv = readingsCsv(m.readings).trim().split('\n');
+  assert.equal(csv[0], 't_s,flight.alt_m,link.rssi_dbm,text.clock');
+  assert.equal(csv[1], '0.100,1,-61,');
+  assert.equal(csv[10], '1.000,10,-60,17:00:01');
+  assert.equal(csv[11], '1.100,11,-61,17:00:01');   // carried forward
+  assert.equal(csv.length, 30);
+});
+
+test('unified: the overlay decoded and composited, in z order, offset, opacity, tint, hidden; seeking either way', async () => {
+  const f = await blob(UNIFIED);
+  const rec = await readRecording(f);
+  const r = new OverlayReader(f, rec.tracks.overlay);
+  // playing through, a picture at a time
+  for (let i = 0; i < rec.count; i += 7) {
+    const us = rec.samples[i].dts * 1e6 / rec.timescale;
+    await r.at(us);
+    checkComposite(r.state, us / 1e6, 'played');
+  }
+  // jumps back and forth (from the sync samples)
+  for (const t of [2.7, 0.2, 2.1, 1.2, 0.7, 1.7, 2.6]) { await r.at(t * 1e6); checkComposite(r.state, t, 'jump'); }
+  assert.equal(r.error, '');
+  // sample by sample, as parsed
+  const p = parseOverlaySample(await readSample(f, rec.tracks.overlay, 0));
+  assert.equal(p.sync, true);
+  assert.deepEqual(p.records.map((x) => [x.layer, x.op]), [[1, 1], [1, 2], [2, 1], [2, 2], [2, 4], [3, 1], [3, 2]]);
+  // z order: a higher layer over a lower one where they cross; same z: the higher id over
+  const s = new OverlayState();
+  const red = argb(10, 10, () => [255, 0, 0, 255]), green = argb(10, 10, () => [0, 255, 0, 255]);
+  await s.apply(await encodeOverlaySample([
+    { layer: 9, op: OP.DEFINE, z: 5, w: 10, h: 10, x: 0, y: 0 }, { layer: 9, op: OP.IMAGE, rects: [{ x: 0, y: 0, w: 10, h: 10, argb: red }] },
+    { layer: 4, op: OP.DEFINE, z: 1, w: 10, h: 10, x: 5, y: 0 }, { layer: 4, op: OP.IMAGE, rects: [{ x: 0, y: 0, w: 10, h: 10, argb: green }] },
+  ], { sync: true }));
+  const px = s.composite(black(), 1920, 1080);
+  assert.deepEqual([pixel(px, 7, 5), pixel(px, 12, 5)], [[255, 0, 0], [0, 255, 0]]);
+  // a sync sample drops the layers it does not define; a define recreates its layer (transparent, unmoved, opaque, shown)
+  await s.apply(await encodeOverlaySample([{ layer: 4, op: OP.OFFSET, dx: 3, dy: 4 }, { layer: 4, op: OP.SHOW, visible: false }]));
+  await s.apply(await encodeOverlaySample([{ layer: 4, op: OP.DEFINE, z: 1, w: 10, h: 10, x: 5, y: 0 }], { sync: true }));
+  assert.deepEqual([...s.layers.keys()], [4]);
+  const L4 = s.layers.get(4);
+  assert.deepEqual([L4.dx, L4.dy, L4.visible, L4.opacity, L4.px[3]], [0, 0, true, 255, 0]);
+  // refused: another version, an op not known, a truncated sample, a wrong image size
+  assert.throws(() => parseOverlaySample(Uint8Array.from([2, 0, 0, 0])), /version 2/);
+  assert.throws(() => parseOverlaySample(Uint8Array.from([1, 0, 1, 0, 3, 9])), /Unknown overlay op 9/);
+  assert.throws(() => parseOverlaySample(Uint8Array.from([1, 0, 1, 0, 3, 1, 0])), /truncated/);
+  await assert.rejects(s.apply(await encodeOverlaySample([{ layer: 4, op: OP.IMAGE, rects: [{ x: 0, y: 0, w: 4, h: 4, argb: new Uint8Array(12) }] }])), /12 bytes for 4x4/);
+  // samples joined (a cut's first): the same state as applied one by one
+  const parts = await Promise.all([0, 1, 2].map((i) => readSample(f, rec.tracks.overlay, i)));
+  const j = new OverlayState();
+  await j.apply(joinOverlaySamples(parts));
+  checkComposite(j, 1.2, 'joined');
+});
+
+test('unified: a synthetic gyro track: count, scale, times, .gcsv', async () => {
+  const f = await blob(UNIFIED);
+  const rec = await readRecording(f);
+  const gp = await readGpmf(f, rec.tracks.gpmf);
+  const g = gp.streams.GYRO;
+  assert.deepEqual([gp.samples, g.count, g.scal[0], g.axes, g.unit, gp.streams.ACCL.unit, gp.device.name], [3, 3000, GYRO_SCAL, 3, 'rad/s', 'm/s²', 'fpvOS kestrel-air']);
+  assert.deepEqual(g.stmp, [500, 2000500]);
+  assert.equal(g.t[1000], 1000500);
+  assert.ok(Math.abs(g.t[1] - g.t[0] - 1000) < 1e-6);
+  assert.ok(Math.abs(scaled(g, 250, 0) - 1) < 0.002);      // sin at a quarter second
+  assert.ok(Math.abs(scaled(gp.streams.ACCL, 0, 1) + 9.80665) < 0.01);
+  const text = gcsv(gp, HEADER, { videoName: UNIFIED }).split('\n');
+  assert.deepEqual(text.slice(0, 4), ['GYROFLOW IMU LOG', 'version,1.3', 'id,fpvos_kestrel_air', 'orientation,XYZ']);
+  assert.ok(text.includes('frame_readout_time,15.230') && text.includes('frame_readout_direction,0'));
+  assert.ok(text.includes(`timestamp,${Date.parse(HEADER.started) / 1000}`) && text.includes(`videofilename,${UNIFIED}`));
+  assert.ok(text.some((l) => /camera angle 180/.test(l)));
+  assert.ok(text.includes(`gscale,${1 / GYRO_SCAL}`));
+  const at = text.indexOf('t,gx,gy,gz,ax,ay,az');
+  assert.equal(text[at + 1], `500,${Math.round(Math.sin(Math.PI * 0.001) * GYRO_SCAL)},0,470,0,-1020,0`);
+  assert.equal(text.length - at - 2, 3000);
+});
+
+test('unified: sd-unified.mp4 (a SteadyDigital flight, kestrel_remux.py): 79 GPMF samples, 78 283 rows', { skip: !existsSync(SD_UNIFIED) && `no ${SD_UNIFIED}` }, async () => {
+  const { openAsBlob } = await import('node:fs');
+  const f = await openAsBlob(SD_UNIFIED);
+  const rec = await readRecording(f);
+  assert.deepEqual([rec.codec, rec.count, rec.width, rec.height], ['hevc', 4657, 1920, 1080]);
+  assert.equal(rec.tracks.overlay, null);
+  assert.deepEqual([rec.tracks.gpmf.id, rec.tracks.meta.id], [2, 3]);
+  const gp = await readGpmf(f, rec.tracks.gpmf);
+  assert.equal(gp.samples, 79);
+  for (const k of ['GYRO', 'ACCL']) {
+    const s = gp.streams[k];
+    assert.equal(s.count, 78283);
+    assert.equal(s.tsmp, 78283);
+    assert.deepEqual(s.stmp, [8132, 78000641]);   // first and last STMP, us on the MP4 timeline
+  }
+  assert.deepEqual([gp.streams.GYRO.scal, gp.streams.ACCL.scal], [[939], [104]]);
+  assert.equal(gp.streams.GYRO.name, 'Gyroscope (x right, y down, z forward)');
+  // at rest on the ground at the start: about 1 g along -y (camera y down)
+  assert.ok(Math.abs(scaled(gp.streams.ACCL, 0, 1) + 9.8) < 0.5);
+  // the rate between STMPs, as the spec measured it (992.6 Hz)
+  const g = gp.streams.GYRO;
+  assert.ok(Math.abs((g.count - 1) / ((g.t[g.count - 1] - g.t[0]) / 1e6) - 992.6) < 1);
+  const first = parseGpmf(await readSample(f, rec.tracks.gpmf, 0)).devices[0];
+  assert.deepEqual([first.id, first.name, first.streams.map((s) => s.key)], [1, 'fpvOS kestrel-air', ['GYRO', 'ACCL']]);
+  const h = await readHeader(f, rec.tracks.meta);
+  assert.deepEqual([h.format, h.version, h.clock_valid, h.imu.rate_hz, h.tracks.gpmf], ['fpvos.recording', 1, false, 993, 2]);
+  const m = await readMeta(f, rec.tracks.meta);
+  assert.equal(m.readings.length, rec.tracks.meta.samples.length - 1);
+  assert.ok(readingsCsv(m.readings).split('\n')[0].startsWith('t_s,'));
+  assert.equal(gcsv(gp, h).split('\n').filter((l) => /^\d/.test(l)).length, 78283);
+});
+
+test('unified: the tracks carried into an export: whole as they are, cut re-timed from 0, the overlay left out when drawn in', async () => {
+  const f = await blob(UNIFIED);
+  const rec = await readRecording(f);
+  const copy = async (first, end, burned) => {
+    const sink = memorySink();
+    const mux = new Mp4Writer(sink, { width: 1920, height: 1080, codec: 'hevc' });
+    for (let i = first; i < end; i++) {
+      const s = rec.samples[i];
+      await mux.add(new Uint8Array(await f.slice(s.offset, s.offset + s.size).arrayBuffer()), sampleTicks90k(rec, i), i === first, i === first ? rec.description : null);
+    }
+    const t = await writeTracks(mux, rec, f, { first, end, burned });
+    await mux.finish();
+    return { t, out: sink.blob() };
+  };
+  // whole: every sample as it was, same times
+  const whole = await copy(0, rec.count, false);
+  assert.deepEqual(whole.t, { kept: ['gpmf', 'meta', 'overlay'], dropped: [] });
+  const w = await readRecording(whole.out);
+  for (const k of ['gpmf', 'meta', 'overlay']) {
+    assert.deepEqual(w.tracks[k].samples.map((s) => [s.dts, s.duration]), rec.tracks[k].samples.map((s) => [s.dts, s.duration]), k);
+    for (let i = 0; i < rec.tracks[k].samples.length; i++) assert.deepEqual(await readSample(whole.out, w.tracks[k], i), await readSample(f, rec.tracks[k], i));
+    assert.equal(w.tracks[k].handlerName, rec.tracks[k].handlerName);
+  }
+  const probe = spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type,codec_tag_string', '-of', 'csv=p=0', '-'], { input: Buffer.from(await whole.out.arrayBuffer()) });
+  if (!probe.error) assert.equal(probe.stdout.toString().trim(), 'video,hvc1\ndata,gpmd\ndata,mett\ndata,mett');
+  // the HUD drawn in: the overlay left out, said
+  const burned = await copy(0, rec.count, true);
+  assert.deepEqual(burned.t, { kept: ['gpmf', 'meta'], dropped: [{ kind: 'overlay', why: 'drawn into the pictures' }] });
+  assert.equal((await readRecording(burned.out)).tracks.overlay, null);
+  // cut to [1.2 s, 2.4 s): pictures 72..143
+  const cut = await copy(72, 144, false);
+  assert.deepEqual(cut.t.kept, ['gpmf', 'meta', 'overlay']);
+  const c = await readRecording(cut.out);
+  assert.equal(c.durationUs, 1200000);
+  // the gyro: the rows inside, from 0
+  const gp = await readGpmf(cut.out, c.tracks.gpmf), src = await readGpmf(f, rec.tracks.gpmf);
+  assert.deepEqual([gp.samples, gp.streams.GYRO.count], [2, 1200]);
+  assert.equal(gp.streams.GYRO.stmp[0], 500);
+  assert.deepEqual([...gp.streams.GYRO.raw.subarray(0, 6)], [...src.streams.GYRO.raw.subarray(1200 * 3, 1200 * 3 + 6)]);
+  assert.equal(c.tracks.gpmf.samples.reduce((a, s) => a + s.duration, 0), 108000);
+  // the JSON: the header with the cut, the state at 1.2 s, then the readings inside, msp moved
+  const m = await readMeta(cut.out, c.tracks.meta);
+  assert.deepEqual(m.header.cut, { from_us: 1200000 });
+  assert.equal(m.header.started, '2026-12-14T17:00:01.200Z');
+  assert.deepEqual([m.readings[0].us, m.readings[0].data], [1e6 / 90000, { 'flight.alt_m': 12, 'link.rssi_dbm': -62, text: { clock: '17:00:01' } }]);
+  const msp = m.readings.find((r) => r.data.msp);
+  assert.deepEqual([Math.round(msp.us), msp.data.msp], [300000, [[300000, 102, '0a0b0c']]]);
+  assert.equal(c.tracks.meta.samples.reduce((a, s) => a + s.duration, 0), 108000);
+  // the overlay: the state at 1.2 s as one sync sample, then the samples inside
+  assert.deepEqual(c.tracks.overlay.samples.map((s) => s.dts), [0, 27000, 72000]);
+  const r = new OverlayReader(cut.out, c.tracks.overlay);
+  for (const t of [0, 0.25, 0.4, 0.9, 1.1, 0.1]) { await r.at(t * 1e6); checkComposite(r.state, t + 1.2, 'cut'); }
+  // a cut starting before the overlay's first sample: no layers until it
+  const s2 = await (async () => {
+    const t = { ...rec.tracks.overlay, samples: rec.tracks.overlay.samples.map((s) => ({ ...s, dts: s.dts + 45000 })) };
+    const sink = memorySink();
+    const mux = new Mp4Writer(sink, { width: 1920, height: 1080, codec: 'hevc' });
+    await mux.add(new Uint8Array(await f.slice(rec.samples[0].offset, rec.samples[0].offset + rec.samples[0].size).arrayBuffer()), 1500, true, rec.description);
+    return writeTracks(mux, { ...rec, tracks: { overlay: t } }, f, { first: 0, end: 60 });
+  })();
+  assert.deepEqual(s2.kept, ['overlay']);
+});
+
+test('unified: exported with WebCodecs stand-ins: the overlay drawn over each picture, no wasm HUD, the tracks kept', async () => {
+  const fake = fakeWebCodecs();
+  // a canvas that keeps what is drawn on it: the layers' canvases and where
+  const drawn = [];
+  const saved = globalThis.OffscreenCanvas;
+  globalThis.OffscreenCanvas = class {
+    constructor(w, h) { this.width = w; this.height = h; }
+    getContext() {
+      const self = this;
+      return { globalAlpha: 1, globalCompositeOperation: 'source-over', save() {}, restore() {}, putImageData() {},
+        // the layers' canvases only (not the pictures, VideoFrames)
+        drawImage(src, x, y) { if (self.width === 1920 && src instanceof globalThis.OffscreenCanvas) drawn.push([src.width, src.height, x, y, this.globalAlpha]); } };
+    }
+  };
+  try {
+    const video = await blob(UNIFIED);
+    const res = await exportRecording({ video, telemetry: null, hud: null, sink: memorySink(), codec: 'hevc', withHud: true,
+      encoder: { codec: 'hvc1.1.6.L123.B0' }, software: softDecoder, startUs: 1.2e6, endUs: 2.4e6 });
+    assert.equal(res.pictures, 72);
+    assert.deepEqual(res.tracks, { kept: ['gpmf', 'meta'], dropped: [{ kind: 'overlay', why: 'drawn into the pictures' }] });
+    // 72 pictures: 3 layers each until 1.5 s (18 pictures), then 2 (layer 2 hidden)
+    const layers = drawn;
+    assert.equal(layers.length, 18 * 3 + 54 * 2);
+    assert.deepEqual(layers.slice(0, 3), [[1920, 60, 0, 0, 128 / 255], [300, 100, 100, 800, 1], [64, 64, 1000, 450, 1]]);
+    // without the HUD, the overlay is kept as a track, nothing drawn over the pictures
+    drawn.length = 0;
+    const clean = await exportRecording({ video, hud: null, sink: memorySink(), codec: 'hevc', withHud: false, encoder: { codec: 'hvc1.1.6.L123.B0' }, software: softDecoder });
+    assert.deepEqual(clean.tracks.kept, ['gpmf', 'meta', 'overlay']);
+    assert.equal(drawn.length, 0);
+  } finally { fake.restore(); globalThis.OffscreenCanvas = saved; }
+});

@@ -8,17 +8,29 @@ Ascent VRX, BETAFPV P1 VRX, Skyzone SteadyDigital) do on board
 (kestrel-gnd `app/ascent_export.cpp`), which is slow, holds the receiver's
 decoder, and is limited by its hardware.
 
-The HUD is drawn by **the receiver's own renderer**: kestrel-gnd's LVGL UI
-(`ui/`, `ui_lvgl/`: the Model, Controller, `InlineHud`, `View`, the canopy,
-ARENA, the Betaflight OSD grid) compiled to WebAssembly. For the same inputs
-it draws the same pixels as the receiver: `export/wasm/parity.sh` builds the
-same code natively and compares the overlays byte for byte.
+Where the HUD comes from depends on the recording:
+
+- **Unified recordings** (one MP4, no sidecar; see "The unified recording"
+  below): the receiver records the HUD as **pixel layers** in an overlay
+  track, and the Companion only composites them (`export/overlay.js`). No HUD
+  logic, no renderer: a change to the HUD engine on the receiver needs no
+  change here.
+- **Recordings from before** (video + `.telemetry.jsonl` sidecar): drawn by
+  **the receiver's own renderer**, kestrel-gnd's LVGL UI (`ui/`, `ui_lvgl/`:
+  the Model, Controller, `InlineHud`, `View`, the canopy, ARENA, the
+  Betaflight OSD grid) compiled to WebAssembly. For the same inputs it draws
+  the same pixels as the receiver: `export/wasm/parity.sh` builds the same
+  code natively and compares the overlays byte for byte. This path stays for
+  those recordings only.
+- A unified recording with no overlay track (overlay off on the receiver, or
+  a remuxed one) is played and exported clean.
 
 ## Using it
 
 1. Companion → **Gallery** shows every recording, newest first: with the receiver
    plugged in over USB, its card as a gallery (thumbnail, date and time,
-   length, format, size, a HUD badge when it has HUD data, a Recording badge
+   length, format, size, a HUD badge when it has HUD data (an overlay track
+   or a sidecar), a Gyro badge when it has a gyro track, a Recording badge
    on the one being written, which cannot be opened or deleted), the card's
    free and total space above it, and **Refresh list** looks for it again.
    - **Delete**: the trash on a card, confirmed ("This can't be undone"),
@@ -47,7 +59,16 @@ same code natively and compares the overlays byte for byte.
      without HUD data is always so) and the **Betaflight OSD**; segmented
      buttons for the format (H.264, plays everywhere, or H.265, smaller) and
      the quality (Compact, Original, High); and the receiver's settings file
-     for its UI preferences.
+     for its UI preferences. For a unified recording the Betaflight OSD and
+     settings rows are hidden: the overlay is what the goggles drew, as
+     chosen on the receiver.
+   - **Recording** details, for a unified recording: from its JSON track's
+     header the build, the start time (only when the receiver's clock was
+     set), the receiver, the air unit (model, sensor, radio firmware, camera
+     angle, readout and exposure time), the HUD settings, the IMU, and the
+     receiver's settings text (folded). **Gyro**: the sample count and rate,
+     "This MP4 is Gyroflow-ready", and **Save .gcsv**. **Flight data**:
+     **Save CSV** of the recorded readings.
    - **Export** (the file is named `-hud` with the HUD, `-cut` when trimmed,
      `-copy` for neither; the button's tooltip says it): choose where to save
      it (Chrome, Edge), or it is downloaded when done (Safari). While it runs
@@ -148,7 +169,82 @@ real time), the whole 79 s without the HUD at 59 pictures/s; the preview
 plays in real time drawing 54 of the 60 pictures a second, and a jump takes
 1 s.
 
-## What a recording is
+## The unified recording
+
+Receivers write one MP4 with extra tracks and no sidecar (format spec:
+fpvOS `docs-notes/kestrel-mp4-format.md`, reference remuxer
+`docs-notes/ref/kestrel_remux.py`). `export/mp4-demux.js` finds the tracks by
+sample entry and mime, never by track ID, and reads their samples with
+`Blob.slice`:
+
+| Track | Sample entry | Read by | Used for |
+| --- | --- | --- | --- |
+| video | `hvc1` / `avc1` (`vide`) | `mp4-demux.js` | played and exported as before (its IMU SEI are gone) |
+| gyro | `gpmd` (GPMF) | `gpmf.js` | the Gyro row, `.gcsv`; carried into exports |
+| HUD overlay | `mett`, `application/vnd.fpvos.overlay` | `overlay.js` | drawn over the preview and into exports with the HUD |
+| metadata | `mett`, `application/vnd.fpvos.meta+json` | `meta.js` | the details (header), CSV; carried into exports |
+
+Other tracks (another `meta`, a timecode) are passed over; audio and a
+second video track are still refused. An unfinished recording (fragmented:
+`moof`) is still refused as before.
+
+- **Overlay** (`overlay.js`): each sample is one frame's changes (define,
+  image rects deflated with zlib and inflated with
+  `DecompressionStream('deflate')`, offset, opacity + tint, show). The layers
+  are drawn in z order (then id) at `(x + dx, y + dy)` with their opacity as
+  `globalAlpha` and the tint multiplied into their pixels; a layer's canvas is
+  made again only when its pixels or tint change. Seeking goes back to the
+  sync sample at or before the time (the track's `stss` when it has one, else
+  each sample's flags byte, read once and kept) and applies forward; playing
+  applies only the next samples. The preview draws on the overlay canvas over
+  the `<video>` (or the software player), again only when the layers change;
+  the export draws on the picture's canvas before encoding.
+- **Gyro** (`gpmf.js`): the GPMF exactly as `kestrel_remux.py`'s
+  `gpmf_sample` writes it (DEVC, DVID, DVNM, STRM with STMP, TSMP, STNM,
+  SIUN, SCAL, GYRO / ACCL `s[n][3]`). A row's time is its sample's STMP and
+  the rows spread evenly to the next sample's STMP (the last sample at the
+  mean rate). `.gcsv` (Gyroflow 1.3): `t` in µs on the video's timeline, the
+  raw int16 values with `gscale` = 1 / SCAL (rad/s) and `ascale` = 1 / (SCAL
+  × g), orientation `XYZ` (the values are in the camera's axes already),
+  `frame_readout_time` from the header's `air.readout_us`, the camera angle
+  in the note, `timestamp` from `started` when the clock was valid.
+- **Metadata** (`meta.js`): sample 0 the header, then the readings that
+  changed. The CSV has a column per reading (`text.*` flattened, `msp` left
+  out), a row per sample, each value carried forward.
+
+### Exports keep the data tracks
+
+The export re-encodes the pictures in every case (also `-copy`, the video
+alone), but keeps each picture's time, so the data tracks still line up.
+The choice: **copy them into the export**, not drop them (`export/tracks.js`,
+`Mp4Writer.addDataTrack`; the tracks are written after the video in the
+same `mdat`, with their own `stsd` and handler name as they were):
+
+- the whole recording (`-copy`, `-hud`): each sample as it was, same times;
+- a cut (`-cut`, `-hud-cut`): the gyro's rows inside the cut in one-second
+  GPMF samples, STMP moved to the copy's timeline; the JSON header with
+  `cut: {from_us}` and `started` moved by the cut, at one tick the readings'
+  state at the cut's start, then the readings inside (their `msp` times
+  moved); the overlay's sync sample before the cut joined with the samples up
+  to the cut into one sync sample at 0, then the samples inside;
+- with the HUD drawn in, the overlay track is left out (it is in the pixels).
+
+The result says what was kept ("Kept in it: gyro, metadata
+(Gyroflow-ready)") and what was not, and why. A track that cannot be carried
+(damaged) is left out with its reason; the export itself goes on. Note that
+a copy with the HUD drawn in still carries the gyro: Gyroflow would then move
+the HUD with the picture, so stabilize the recording itself or a copy
+without the HUD.
+
+### What was removed, what remains
+
+- Removed for unified recordings: the sidecar, the wasm HUD module (not even
+  loaded: the export worker loads it only for a sidecar recording), the
+  Betaflight OSD switch and the settings file (the overlay is pixels).
+- Remains for recordings from before: everything below (sidecar,
+  `telemetry.js`, `hud.js` and `export/hud/`), unchanged.
+
+## What a recording is (before the unified recording)
 
 An AR9311 receiver (kestrel-gnd `dvr/stream_recorder.cpp`) writes:
 
@@ -179,14 +275,18 @@ no HUD data and cannot be exported with one.
 
 ```text
 File (card or folder; File System Access API, <input type=file> fallback)
- ├─ export/mp4-demux.js     moov only, read with Blob.slice: samples' offsets, sizes, 90 kHz times
+ ├─ export/mp4-demux.js     moov only, read with Blob.slice: samples' offsets, sizes, 90 kHz times;
+ │                          the unified recording's data tracks by sample entry + mime
+ ├─ export/overlay.js       unified: the overlay layers (or, from before:)
  ├─ export/telemetry.js     the sidecar, read in 1 MiB chunks; snapshots indexed for going back
  └─ export/pipeline.js      in a Worker (export/export-worker.js), a few pictures in flight:
       VideoDecoder (H.265/H.264, the recording's hvcC/avcC)
         → OffscreenCanvas: the picture, then the HUD overlay over it
-            export/hud.js → export/hud/kestrel-hud-web.wasm (the receiver's View, its assets in MEMFS)
+            unified: export/overlay.js, the recorded layers in z order
+            before:  export/hud.js → export/hud/kestrel-hud-web.wasm (the receiver's View, its assets in MEMFS)
         → VideoEncoder (H.264 High or H.265 Main, a key picture each second)
-        → export/mp4-mux.js: ftyp, mdat (64-bit size patched at the end), moov; co64 past 4 GiB
+        → export/mp4-mux.js: ftyp, mdat (64-bit size patched at the end), moov; co64 past 4 GiB;
+            after the pictures, the data tracks (export/tracks.js: copied, or cut)
         → FileSystemWritableFileStream (written as it goes), or Blob parts (download at the end)
 ```
 
@@ -215,7 +315,8 @@ shown picture's media time (`requestVideoFrameCallback`) on a canvas over it.
   on cumulative boundaries as `ExportSource` does); a key picture each second
   (the receiver's GOP is the frame rate).
 - The name: `<recording>-hud.mp4` (the receiver adds 6 random characters).
-- Output is plain MP4, one video track, no audio.
+- Output is plain MP4, one video track, no audio (with a unified
+  recording's data tracks beside it, see above).
 
 ## Differences and what is missing
 
@@ -331,6 +432,33 @@ and demuxer are this repository's own.
   jump, played to its end, exported with its HUD in software (60 pictures).
 - `export/wasm/parity.sh KESTREL_GND_DIR LVGL_DIR`: WebAssembly against
   native, byte for byte.
+- `test/export.test.mjs`, the unified recording (`unified:` tests): the
+  committed synthetic recording is what `test/unified-sample.mjs` makes; its
+  tracks found by sample entry and mime, the video byte for byte the
+  sample's, an unknown mime passed over; the JSON header, readings, details
+  and CSV; the overlay decoded and composited (z order, offset, opacity,
+  tint, hidden, a sync sample dropping layers, refusals) while playing and
+  at jumps either way, samples joined; the synthetic gyro (count, scale,
+  times, `.gcsv`); `sd-unified.mp4` (a SteadyDigital flight remuxed by
+  `kestrel_remux.py`, 122 MB, not committed: `SD_UNIFIED=path`, skipped when
+  absent): 79 GPMF samples, 78 283 rows, SCAL 939 / 104, STMP 8 132 to
+  78 000 641 µs, 992.6 Hz, the header; the tracks carried into exports (whole
+  byte for byte, ffprobe; cut and re-timed; the overlay left out when drawn
+  in); an export with WebCodecs stand-ins drawing the layers on each picture.
+- `test/browser-check.mjs` → `unifiedRecording()` (`ONLY=unifiedRecording`
+  runs it alone, `ONLY=exportView,unifiedRecording` both): the HUD and Gyro
+  badges, the HUD switch and no Betaflight OSD row, the details, the overlay's
+  pixels on the preview canvas at 1.2 s and at 1.7 s after a jump back, the
+  `.gcsv` and CSV, exported trimmed with the HUD (72 pictures, gyro and
+  metadata kept, the overlay not) and whole without it (all three kept).
+
+`test/fixtures/export/fpvOS_20261214_170000.mp4` is the unified sample:
+the H.265 sample's pictures as they are, with a synthetic GPMF track (1 kHz,
+3 s), an overlay track (three layers: a sync sample at 0 and 2 s, a move, an
+image change, a hide, a show; see `test/unified-sample.mjs`) and a JSON
+track (a full header, readings every 0.1 s). `node test/unified-sample.mjs`
+makes it again. It will be joined by a fixture from the receiver's own
+overlay writer once one exists.
 
 The sample recordings (`test/fixtures/export/`) are made by
 `export/wasm/make_sample.sh KESTREL_GND_DIR`: a moving test card from ffmpeg

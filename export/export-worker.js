@@ -26,7 +26,8 @@ self.onmessage = async ({ data }) => {
   abort = new AbortController();
   let writable = null;
   try {
-    hud = hud || await Hud.load(fetchAsset);
+    // the receiver's renderer only for a recording from before the overlay track
+    if (data.withHud !== false && data.hudSource !== 'overlay') hud = hud || await Hud.load(fetchAsset);
     let sink;
     if (data.handle) {
       writable = await data.handle.createWritable();

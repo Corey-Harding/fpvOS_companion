@@ -3,7 +3,8 @@
 // image through the real UI: bare image, archive and reselect paths, plus
 // profile mismatch / unsupported device checks. No physical USB access.
 //   node test/browser-check.mjs [IMG] [OUTDIR]
-// CHROME=/path/to/chromium selects a browser; VRX_IMG adds signed stock VRX flows.
+// CHROME=/path/to/chromium selects a browser; VRX_IMG adds signed stock VRX flows;
+// ONLY=exportView,unifiedRecording runs only those scenarios.
 // Defaults to a synthetic air image. Screenshots go to OUTDIR (a temp dir by default).
 
 import fs from 'node:fs';
@@ -921,6 +922,71 @@ async function exportView() {
   return fail;
 }
 
+// A unified recording (one MP4: video, GPMF gyro, HUD overlay layers, JSON;
+// test/unified-sample.mjs): the HUD and Gyro badges, the overlay drawn over
+// the preview at a jump (its layers' pixels where the script puts them), the
+// details (the JSON header, the gyro, Gyroflow-ready), the .gcsv and CSV,
+// exported with the overlay drawn in and trimmed (the gyro and metadata
+// kept, the overlay not), and whole without it (every track kept).
+async function unifiedRecording() {
+  console.log('--- Companion: Gallery, a unified recording (overlay, gyro, metadata tracks)');
+  const fail = [];
+  const NAME = 'fpvOS_20261214_170000.mp4';
+  const dvr = (code) => js(`import('/export/export-view.js').then(async (m) => ${code})`);
+  await cdp('Page.navigate', { url: `${base}?dvrHost=${NO_HOST}#gallery` });
+  await until("document.readyState === 'complete' && document.body.dataset.view === 'gallery'", 10000, 'gallery');
+  await dvr(`m.openFiles([new File([await (await fetch('/test/fixtures/export/${NAME}')).blob()], '${NAME}')], 'Unified')`);
+  await until(`/1080p60 H.265/.test(document.querySelector('#export-list').textContent)`, 8000, 'unified recording listed');
+  const badges = await js("[...document.querySelectorAll('.dvr-card .dvr-badge')].map((b) => b.textContent).join()");
+  if (badges !== 'HUD,Gyro') fail.push(`unified: badges "${badges}"`);
+  await js("document.querySelector('#export-list .dvr-card').click()");
+  await until("!document.querySelector('#dvr-edit-panel').hidden && !document.querySelector('#dvr-details').hidden && /samples at/.test(document.querySelector('#dvr-gyro').textContent)", 8000, 'unified recording in the editor');
+  const d = await dvr('m.details()');
+  const facts = Object.fromEntries(d.facts);
+  if (!/^Recorded as the goggles drew it/.test(d.hudSub) || d.bfShown || await js("document.querySelector('#dvr-hud').getAttribute('aria-checked')") !== 'true') fail.push(`unified: HUD switch ${JSON.stringify(d)}`);
+  if (facts.Build !== 'fpvOS 2026.12.beta1-7-gabc1234' || !facts.Started || !/^Ascent Lite · IMX415/.test(facts['Air unit'] || '') || facts.Receiver !== 'ascent-vrx') fail.push(`unified: facts ${JSON.stringify(d.facts)}`);
+  if (!/^format: 1\nbf_osd: 1/.test(d.settings || '') || !d.readings) fail.push(`unified: settings/readings ${JSON.stringify(d)}`);
+  if (!/^3,000 samples at 1000 Hz, with the accelerometer\. This MP4 is Gyroflow-ready/.test(d.gyro || '')) fail.push(`unified: gyro "${d.gyro}"`);
+  // the overlay over the preview, at 1.2 s: layer 1's left half yellow, layer 3 moved, layer 2 tinted at half opacity
+  await until("import('/export/export-view.js').then((m) => m.previewState().mode !== null)", 8000, 'unified preview ready');
+  await dvr('m.previewSeek(1.2)');
+  const px = `(() => { const c = document.querySelector('#export-overlay').getContext('2d');
+    const at = (x, y) => [...c.getImageData(x, y, 1, 1).data];
+    return { strip: at(10, 10), l1: at(150, 850), l1b: at(350, 850), l3: at(1032, 482), l3was: at(932, 532), clear: at(960, 700) }; })()`;
+  await until(`(() => { const p = ${px}; return p.l1[0] === 255 && p.l1[1] === 255 && p.l1[3] === 255 && p.l3[1] === 255 && p.l3was[3] === 0; })()`, 8000, 'overlay drawn at 1.2 s');
+  const p = await js(px);
+  const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 2);
+  if (!near(p.strip, [255, 64, 64, 128]) || !near(p.l1b, [0, 0, 255, 128]) || !near(p.clear, [0, 0, 0, 0])) fail.push(`unified: overlay pixels ${JSON.stringify(p)}`);
+  await new Promise((r) => setTimeout(r, 400));
+  await shot('dvr-unified');
+  // back to 1.7 s: layer 2 hidden
+  await dvr('m.previewSeek(1.7)');
+  await until(`(() => { const p = ${px}; return p.strip[3] === 0 && p.l1[1] === 255; })()`, 8000, 'overlay at 1.7 s (layer 2 hidden)');
+  // the gyro as .gcsv, the readings as CSV
+  const g = await dvr('m.gyroText()');
+  const lines = g.trim().split('\n'), head = lines.indexOf('t,gx,gy,gz,ax,ay,az');
+  if (lines[0] !== 'GYROFLOW IMU LOG' || !lines.includes('frame_readout_time,15.230') || lines.length - head - 1 !== 3000) fail.push(`unified: gcsv (${lines.slice(0, 16).join(' | ')})`);
+  const csv = await dvr('m.readingsCsvText()');
+  if (!csv.startsWith('t_s,flight.alt_m,link.rssi_dbm,text.clock\n0.100,1,-61,')) fail.push(`unified: CSV "${csv.slice(0, 80)}"`);
+  // exported trimmed, the overlay drawn in: the gyro and metadata kept
+  await dvr('m.editCurrent({ startUs: 1200000, endUs: 2400000 })');
+  await until("document.querySelectorAll('#export-codec button:not([hidden])').length > 0 && !document.querySelector('#export-go').disabled", 8000, 'unified export ready');
+  if (await js("document.querySelector('#export-go').title") !== 'Saves fpvOS_20261214_170000-hud-cut.mp4') fail.push('unified: export name');
+  const readTracks = (out) => `(async () => { const o = ${out}; const d = await import('/export/mp4-demux.js');
+    const rec = o.blob && await d.readRecording(o.blob);
+    return { ok: o.ok, message: o.message, count: rec && rec.count, us: rec && rec.durationUs,
+      tracks: rec && Object.entries(rec.tracks).filter(([, t]) => t).map(([k, t]) => k + ':' + t.samples.length).join(),
+      note: document.querySelector('#export-result .export-tracks')?.textContent || '' }; })()`;
+  const cut = await dvr(readTracks('await m.exportSelected()'));
+  if (!cut.ok || cut.count !== 72 || cut.us !== 1200000 || cut.tracks !== 'gpmf:2,meta:13' || cut.note !== 'Kept in it: gyro, metadata (Gyroflow-ready). HUD overlay not kept: drawn into the pictures.') fail.push(`unified: cut export ${JSON.stringify(cut)}`);
+  await shot('dvr-unified-exported');
+  // whole, without the HUD: every track kept as it was
+  await dvr('m.editCurrent({ hud: false, startUs: 0, endUs: 3000000 })');
+  await until("!document.querySelector('#export-go').disabled", 8000, 'unified whole ready');
+  const whole = await dvr(readTracks('await m.exportSelected()'));
+  if (!whole.ok || whole.count !== 180 || whole.tracks !== 'gpmf:3,meta:30,overlay:6' || !/-copy\.mp4/.test(whole.message)) fail.push(`unified: whole export ${JSON.stringify(whole)}`);
+  return fail;
+}
 
 // The way back to stock, in Configuration's Unit tab (the Flasher points there): the Lite's bank switch on fpvOS from
 // 2026.11.beta1 (refused when an fpvOS update wrote over the stock bank, with
@@ -1175,6 +1241,7 @@ const EXPORT_FIXTURES = ['fpvOS_20261214_143000.mp4', 'fpvOS_20261214_150000.mp4
 const harness = await openBrowser({ root, out, extra: { 'firmware/catalog.json': catalog,
   ...Object.fromEntries(EXPORT_FIXTURES.map((f) => [`test/fixtures/export/${f}`, path.join(root, 'test/fixtures/export', f)])),
   'test/fixtures/export/sd-damaged.mp4': path.join(root, 'test/fixtures/export/sd-damaged.mp4'),
+  'test/fixtures/export/fpvOS_20261214_170000.mp4': path.join(root, 'test/fixtures/export/fpvOS_20261214_170000.mp4'),
   'firmware/test-new/air.img': img, 'firmware/test-old/air.img': img,
   'test-firmware/': listing('test-root.html', testRoot), 'test-firmware/fpvOS-new-Ascent_H_Sky.img': img,
   [`test-firmware/${build}/`]: listing('test-build.html', [buildImg, 'notes.txt', '../']),
@@ -1203,6 +1270,14 @@ try {
   // supported path deterministically; the gate itself is covered separately.
   const LINUX_UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36';
   await cdp('Emulation.setUserAgentOverride', { userAgent: LINUX_UA });
+  // ONLY=exportView,unifiedRecording runs those scenarios alone
+  const ONLY = { exportView, unifiedRecording, configuration };
+  if (process.env.ONLY) {
+    for (const n of process.env.ONLY.split(',')) {
+      if (!ONLY[n]) throw new Error(`ONLY: no scenario ${n} (${Object.keys(ONLY).join(', ')})`);
+      failures.push(...await ONLY[n]());
+    }
+  } else {
   await p1PreparationControls();
   failures.push(...await p1StockDetection());
   failures.push(...await steadyDigitalStockDetection());
@@ -1251,8 +1326,10 @@ try {
   failures.push(...await vrxProTools());
   failures.push(...await configuration());
   failures.push(...await exportView());
+  failures.push(...await unifiedRecording());
   failures.push(...await p1OnFpvos());
   failures.push(...await looks());
+  }
 } catch (e) {
   failures.push(e.message);
 }

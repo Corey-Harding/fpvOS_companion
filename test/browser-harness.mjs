@@ -16,7 +16,7 @@ export const PUBLIC_ASSETS = new Set(['index.html', 'app.js', 'gist-catalog.js',
   'assets/steadydigital-updater/browser-v1/manifest.json', 'assets/steadydigital-updater/browser-v1/kernel.img', 'assets/steadydigital-updater/browser-v1/skyzone-steadydigital.dtb', 'assets/steadydigital-updater/browser-v1/recovery-initrd.img',
   'archive.js', 'xz.js', 'checksum.js', 'fonts/ChakraPetch-Medium.ttf', 'fonts/ChakraPetch-SemiBold.ttf',
   // DVR (export/): its modules, and the receiver's HUD as its MANIFEST lists it
-  ...['export-view.js', 'export-worker.js', 'export.css', 'hud.js', 'mp4-demux.js', 'mp4-mux.js', 'pipeline.js', 'copies.js', 'receiver-http.js', 'telemetry.js', 'hevc.js', 'soft-player.js', 'soft-preview-worker.js', 'filmstrip.js',
+  ...['export-view.js', 'export-worker.js', 'export.css', 'hud.js', 'mp4-demux.js', 'mp4-mux.js', 'pipeline.js', 'copies.js', 'receiver-http.js', 'telemetry.js', 'hevc.js', 'soft-player.js', 'soft-preview-worker.js', 'filmstrip.js', 'overlay.js', 'gpmf.js', 'meta.js', 'tracks.js',
     'hevc/hevc-dec.js', 'hevc/hevc-dec.wasm', 'hevc/SOURCE',
     'hud/MANIFEST', ...fs.readFileSync(new URL('../export/hud/MANIFEST', import.meta.url), 'utf8').split('\n').filter(Boolean)
       .map((f) => `hud/${f}`)].map((f) => `export/${f}`)]);

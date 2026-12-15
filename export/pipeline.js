@@ -1,7 +1,9 @@
 // A recording with its HUD burned in, in the browser: kestrel-export's loop
 // (kestrel-gnd app/ascent_export.cpp) with WebCodecs in place of the
 // receiver's decoder, GE2D and encoder. Each picture is decoded, drawn, the
-// HUD of its time drawn over it by the receiver's renderer (hud.js), encoded
+// HUD of its time drawn over it - a unified recording's overlay layers
+// (overlay.js), or for a recording from before them the receiver's renderer
+// from the .telemetry.jsonl sidecar (hud.js) - encoded
 // and written out (mp4-mux.js) before the next few are read: nothing but the
 // index is kept, so a recording of any length goes through.
 
@@ -9,6 +11,13 @@ import { readRecording, sampleUs, sampleTicks90k, keyBefore } from './mp4-demux.
 import { TelemetryReader } from './telemetry.js';
 import { Mp4Writer } from './mp4-mux.js';
 import { toVideoFrame, strictHevc } from './hevc.js';
+import { OverlayReader } from './overlay.js';
+import { writeTracks } from './tracks.js';
+
+// Where a recording's HUD comes from: 'overlay' (the unified recording's
+// overlay track), 'telemetry' (the wasm renderer and a sidecar, recordings
+// from before), or null (none: exported clean).
+export const hudSource = (rec, telemetry) => (rec?.tracks?.overlay ? 'overlay' : telemetry ? 'telemetry' : null);
 
 // The encoders to try, by output codec, first supported wins (High / Main
 // profile at a level that takes 1080p60).
@@ -128,7 +137,9 @@ function softwareDecoder(soft, rec, onFrame) {
 // picture, of), signal (AbortSignal), software (() => a SoftHevc, for H.265
 // the browser's decoder refuses), decode ('auto', 'hardware' or 'software'),
 // onDecoder(kind, why): the decoder used, said when it changes}.
-// Returns {bytes, pictures, seconds, decoder}.
+// A unified recording (rec.tracks) draws its overlay track and needs neither
+// hud nor telemetry; its data tracks are carried into the copy (tracks.js).
+// Returns {bytes, pictures, seconds, decoder, tracks: {kept, dropped}}.
 //
 // H.265 is decoded in software from the start where the browser's decoder
 // refuses damaged pictures (macOS), else by the browser's decoder, and in
@@ -140,9 +151,12 @@ export async function exportRecording({ video, telemetry, hud, sink, codec = 'av
   const started = Date.now();
   const rec = recording || await readRecording(video);
   if (rec.fragmented) throw new Error('This recording was not finished (power cut?): put the card back in the receiver once, it repairs it at start');
-  if (withHud && !telemetry) throw new Error('Recorded HUD data is missing (no .telemetry.jsonl beside the recording)');
-  const tr = withHud ? await new TelemetryReader(telemetry).open() : null;
-  if (withHud) await hud.start(rec.width, rec.height, { settings, vector });
+  const source = withHud ? hudSource(rec, telemetry) : null;
+  if (withHud && !source) throw new Error('Recorded HUD data is missing (no overlay track, no .telemetry.jsonl beside the recording)');
+  const ov = source === 'overlay' ? new OverlayReader(video, rec.tracks.overlay) : null;
+  const wasm = source === 'telemetry';
+  const tr = wasm ? await new TelemetryReader(telemetry).open() : null;
+  if (wasm) await hud.start(rec.width, rec.height, { settings, vector });
   const { from, first, end } = trimRange(rec, startUs, endUs);
   const keep = end - first, shift = sampleUs(rec, first);
   const config = encoder || (await capabilities(rec)).encoders[codec];
@@ -227,16 +241,18 @@ export async function exportRecording({ video, telemetry, hud, sink, codec = 'av
       // before the trim's start, or encoded before a fallback: decoded only to reach it
       if (start + seen - 1 < first + done) { frame.close(); continue; }
       try {
-        if (withHud) {
+        if (wasm) {
           hud.sample(await tr.at(us));
           const px = hud.frame(us);
           if (px) octx.putImageData(new ImageData(new Uint8ClampedArray(px), W, H), 0, 0);
         }
+        if (ov) await ov.at(us);
         ctx.drawImage(frame, 0, 0, W, H);
       } finally {
         frame.close();
       }
-      if (withHud) ctx.drawImage(overlay, 0, 0);
+      if (wasm) ctx.drawImage(overlay, 0, 0);
+      if (ov) ov.state.draw(ctx);
       const out = new VideoFrame(canvas, { timestamp: us - shift, duration: frame.duration ?? undefined });
       enc.encode(out, { keyFrame: done % gop === 0 });
       out.close();
@@ -285,15 +301,17 @@ export async function exportRecording({ video, telemetry, hud, sink, codec = 'av
     await enc.flush();
     await drainEncoded();
     check();
-    if (withHud && !hud.hadHud()) throw new Error('Recording contains no usable HUD snapshots');
+    if (wasm && !hud.hadHud()) throw new Error('Recording contains no usable HUD snapshots');
     if (written !== keep) throw new Error(`Encoder lost pictures (${written} of ${keep})`);
+    const tracks = await writeTracks(mux, rec, video, { first, end, burned: !!ov, signal });
+    if (ov?.error) tracks.dropped.push({ kind: 'overlay', why: `some overlay samples were damaged and passed over (${ov.error})` });
     const bytes = await mux.finish();
-    return { bytes, pictures: written, seconds: (Date.now() - started) / 1000, decoder: decoder.kind };
+    return { bytes, pictures: written, seconds: (Date.now() - started) / 1000, decoder: decoder.kind, tracks };
   } finally {
     for (const f of decoded) f.close();
     decoder.close();
     if (enc.state !== 'closed') enc.close();
-    if (withHud) hud.close();
+    if (wasm) hud.close();
   }
 }
 

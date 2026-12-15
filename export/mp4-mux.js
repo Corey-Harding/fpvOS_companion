@@ -1,4 +1,4 @@
-// A plain MP4 with one video track, written as it goes: ftyp, then mdat (its
+// A plain MP4 with one video track (and the data tracks copied beside it), written as it goes: ftyp, then mdat (its
 // 64-bit size patched at the end), then moov - the layout the receiver's
 // export writes (minimp4, non-sequential). Pictures are never held: each is
 // written when it comes, and only the index (12 bytes a picture) is kept.
@@ -33,6 +33,7 @@ export class Mp4Writer {
     this.keys = [];
     this.offsets = [];
     this.description = null;
+    this.data = [];     // data tracks: {handlerName, stsd, timescale, sizes, durations, offsets}
     const ftyp = box('ftyp', str('isom'), u32(0x200), str('isom'), str('iso2'), str(codec === 'hevc' ? 'hvc1' : 'avc1'), str('mp41'));
     // mdat with a 64-bit size, set at finish().
     const mdat = [...u32(1), ...str('mdat'), ...u64(0)];
@@ -58,6 +59,22 @@ export class Mp4Writer {
     this.pending = this.put(bytes);
     await this.pending;
   }
+  // A data track copied from a recording (the unified recording's gyro,
+  // metadata, overlay): its stsd box as it was, 'meta' handler with nmhd, as
+  // players pass over. Returns the track to give addDataSample().
+  addDataTrack({ handlerName = '', stsd, timescale }) {
+    const t = { handlerName, stsd: [...stsd], timescale, sizes: [], durations: [], offsets: [] };
+    this.data.push(t);
+    return t;
+  }
+  async addDataSample(track, bytes, duration) {
+    await this.pending;
+    track.offsets.push(this.position);
+    track.sizes.push(bytes.length);
+    track.durations.push(duration);
+    this.pending = this.put(bytes);
+    await this.pending;
+  }
   async finish() {
     await this.pending;
     if (!this.description) throw new Error('Encoder gave no decoder configuration');
@@ -69,44 +86,64 @@ export class Mp4Writer {
   }
   moov() {
     const n = this.sizes.length;
-    const total = this.durations.reduce((a, b) => a + b, 0);
-    const long = total > 0xffffffff;
+    const sum = (a) => a.reduce((x, y) => x + y, 0);
+    const total = sum(this.durations);
+    // the movie's timescale is the video's; each track's duration in it
+    const movieOf = (t) => Math.round(sum(t.durations) * this.timescale / t.timescale);
+    const movie = Math.max(total, ...this.data.map(movieOf));
+    const long = movie > 0xffffffff;
     const w = this.width, h = this.height;
     const times = long ? [...u64(0), ...u64(0)] : [...u32(0), ...u32(0)];
-    const dur = long ? u64(total) : u32(total);
     const v = long ? 1 : 0;
-    const mvhd = full('mvhd', v, 0, times, u32(this.timescale), dur, u32(0x10000), u16(0x100), u16(0), u32(0), u32(0),
-      MATRIX, new Array(24).fill(0), u32(2));
-    const tkhd = full('tkhd', v, 3, times, u32(1), u32(0), dur, u32(0), u32(0), u16(0), u16(0), u16(0), u16(0),
+    const d = (x) => (long ? u64(x) : u32(x));
+    const big = this.position > 0xffffffff - 1e6;
+    const chunkOffsets = (offsets) => (big || offsets.some((o) => o > 0xffffffff)
+      ? full('co64', 0, 0, u32(offsets.length), offsets.map(u64)) : full('stco', 0, 0, u32(offsets.length), offsets.map(u32)));
+    const sttsOf = (durations) => {
+      const runs = [];
+      for (const x of durations) {
+        if (runs.length && runs[runs.length - 1][1] === x) runs[runs.length - 1][0]++;
+        else runs.push([1, x]);
+      }
+      return full('stts', 0, 0, u32(runs.length), runs.map(([c, x]) => [...u32(c), ...u32(x)]));
+    };
+    const dinf = box('dinf', full('dref', 0, 0, u32(1), full('url ', 0, 1)));
+    // One sample a chunk: every sample's offset (co64 past 4 GiB).
+    const stsc = full('stsc', 0, 0, u32(1), u32(1), u32(1), u32(1));
+    const mvhd = full('mvhd', v, 0, times, u32(this.timescale), d(movie), u32(0x10000), u16(0x100), u16(0), u32(0), u32(0),
+      MATRIX, new Array(24).fill(0), u32(2 + this.data.length));
+    const tkhd = full('tkhd', v, 3, times, u32(1), u32(0), d(total), u32(0), u32(0), u16(0), u16(0), u16(0), u16(0),
       MATRIX, u32(w << 16), u32(h << 16));
-    const mdhd = full('mdhd', v, 0, times, u32(this.timescale), dur, u16(0x55c4), u16(0));
+    const mdhd = full('mdhd', v, 0, times, u32(this.timescale), d(total), u16(0x55c4), u16(0));
     const hdlr = full('hdlr', 0, 0, u32(0), str('vide'), u32(0), u32(0), u32(0), str('fpvOS Companion'), 0);
     const entry = box(this.codec === 'hevc' ? 'hvc1' : 'avc1', new Array(6).fill(0), u16(1), new Array(16).fill(0),
       u16(w), u16(h), u32(0x480000), u32(0x480000), u32(0), u16(1), new Array(32).fill(0), u16(0x18), u16(0xffff),
       box(this.codec === 'hevc' ? 'hvcC' : 'avcC', [...this.description]));
     const stsd = full('stsd', 0, 0, u32(1), entry);
-    // stts: runs of equal durations.
-    const runs = [];
-    for (const d of this.durations) {
-      if (runs.length && runs[runs.length - 1][1] === d) runs[runs.length - 1][0]++;
-      else runs.push([1, d]);
-    }
-    const stts = full('stts', 0, 0, u32(runs.length), runs.map(([c, d]) => [...u32(c), ...u32(d)]));
     const keyNumbers = [];
     this.keys.forEach((k, i) => { if (k) keyNumbers.push(i + 1); });
     const stss = full('stss', 0, 0, u32(keyNumbers.length), keyNumbers.map(u32));
     const stsz = full('stsz', 0, 0, u32(0), u32(n), this.sizes.map(u32));
-    // One picture a chunk: every picture's offset (co64 past 4 GiB).
-    const stsc = full('stsc', 0, 0, u32(1), u32(1), u32(1), u32(1));
-    const big = this.position > 0xffffffff - 1e6 || this.offsets.some((o) => o > 0xffffffff);
-    const stco = big ? full('co64', 0, 0, u32(n), this.offsets.map(u64)) : full('stco', 0, 0, u32(n), this.offsets.map(u32));
-    const stbl = box('stbl', stsd, stts, stss, stsc, stsz, stco);
+    const stbl = box('stbl', stsd, sttsOf(this.durations), stss, stsc, stsz, chunkOffsets(this.offsets));
     const vmhd = full('vmhd', 0, 1, u16(0), u16(0), u16(0), u16(0));
-    const dinf = box('dinf', full('dref', 0, 0, u32(1), full('url ', 0, 1)));
     const minf = box('minf', vmhd, dinf, stbl);
     const mdia = box('mdia', mdhd, hdlr, minf);
     const trak = box('trak', tkhd, mdia);
-    return box('moov', mvhd, trak);
+    const dataTraks = this.data.map((t, k) => {
+      const tdur = sum(t.durations);
+      const tl = tdur > 0xffffffff || long, tv = tl ? 1 : 0;
+      const tt = tl ? [...u64(0), ...u64(0)] : [...u32(0), ...u32(0)];
+      const td = (x) => (tl ? u64(x) : u32(x));
+      return box('trak',
+        full('tkhd', tv, 1, tt, u32(2 + k), u32(0), td(movieOf(t)), u32(0), u32(0), u16(0), u16(0), u16(0), u16(0), MATRIX, u32(0), u32(0)),
+        box('mdia',
+          full('mdhd', tv, 0, tt, u32(t.timescale), td(tdur), u16(0x55c4), u16(0)),
+          full('hdlr', 0, 0, u32(0), str('meta'), u32(0), u32(0), u32(0), str(t.handlerName), 0),
+          box('minf', full('nmhd', 0, 0), dinf,
+            box('stbl', t.stsd, sttsOf(t.durations), stsc, full('stsz', 0, 0, u32(0), u32(t.sizes.length), t.sizes.map(u32)),
+              chunkOffsets(t.offsets)))));
+    });
+    return box('moov', mvhd, trak, ...dataTraks);
   }
 }
 
