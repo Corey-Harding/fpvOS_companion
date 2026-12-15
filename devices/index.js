@@ -21,8 +21,8 @@ export const CONNECT_FILTERS = [...new Map([...USB_FILTERS, ...PREPARE_FILTERS].
 // every stock P1 is 1d6b:0101, the air unit and the ground units alike, with
 // a different recovery for each and nothing on the port to tell them apart,
 // so Connect asks. `unit` is for a profile that offers several units itself
-// (preparation.units), passed back to its loadAssets/loadRecovery; none does
-// now, so it is null.
+// (preparation.units), passed back to its loadAssets/loadRecovery and naming the
+// bundle the install card takes; the P1 ground units do (one recovery, three bundles).
 export const preparationsForUsb = (info) => PROFILES.filter((p) => p.meta.preparation
   && p.meta.preparation.serialFilter.usbVendorId === info.usbVendorId
   && p.meta.preparation.serialFilter.usbProductId === info.usbProductId)

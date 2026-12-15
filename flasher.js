@@ -129,6 +129,8 @@ export async function flashFirmware(session, profile, image, { info, usbInfo, un
     return runtime.finalInfo;
   } catch (e) {
     await session.link.close();
+    // the page's advice after a failure: once FileEnd went out the unit may be writing flash
+    if (e && typeof e === 'object') e.updateTriggered = runtime.updateTriggered;
     throw e;
   }
 }

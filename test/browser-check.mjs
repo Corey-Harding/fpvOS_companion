@@ -187,7 +187,7 @@ async function p1StockDetection() {
   // every stock P1 has the same port: the air unit or a ground unit, a recovery each
   await until("document.querySelector('#unit-choice').open", 3000, 'which stock P1');
   const offered = String(await js("[...document.querySelectorAll('#unit-choice-options button')].map((b) => b.textContent).join('|')"));
-  if (offered !== 'BETAFPV P1 Air|BETAFPV P1 AIO|BETAFPV VR04 goggles or P1 HD VRX') fail.push(`wrong stock P1 choices: ${offered}`);
+  if (offered !== 'BETAFPV P1 Air|BETAFPV P1 AIO|BETAFPV VR04 HD FPV Goggles|BETAFPV VR04 HD Pro FPV Goggles|BETAFPV P1 HD VRX (Standard or Nano)') fail.push(`wrong stock P1 choices: ${offered}`);
   if (await js("Array.isArray(window.__fake.p1RebootRaw)")) fail.push('a reboot was sent before the unit was chosen');
   await shot('p1-stock-choice');
   await js("document.querySelector('#unit-choice-options button').click()");
@@ -213,8 +213,20 @@ async function p1StockDetection() {
   await until("document.querySelector('#unit-choice').open", 3000, 'which stock P1 (ground)');
   await js("[...document.querySelectorAll('#unit-choice-options button')].find((b) => /P1 HD VRX/.test(b.textContent)).click()");
   await until("!document.querySelector('#flow-list').hidden", 3000, 'ground unit card');
-  if (!await js("/VR04 goggles or P1 HD VRX/.test(document.querySelector('#flow-title').textContent)")) fail.push('card does not name the ground units');
+  if (!await js("/P1 HD VRX \\(Standard or Nano\\)/.test(document.querySelector('#flow-title').textContent)")) fail.push('card does not name the ground unit');
+  // the unit's own bundle, never the first one listed (the goggles')
+  const sub = String(await js("document.querySelector('#flow-sub').textContent"));
+  if (!/^fpvOS test-units for the P1 HD VRX \(Standard or Nano\) goes on/.test(sub)) fail.push(`ground unit card takes another bundle: ${sub}`);
   await shot('p1-gnd-detection');
+  // and the goggles Pro its own
+  await cdp('Page.navigate', { url: `${base}?device=p1stock` });
+  await until("document.readyState === 'complete' && !document.querySelector('#connect').hidden", 10000, 'stock page (Pro)');
+  await js("document.querySelector('#connect').click()");
+  await until("document.querySelector('#unit-choice').open", 3000, 'which stock P1 (Pro)');
+  await js("[...document.querySelectorAll('#unit-choice-options button')].find((b) => /VR04 HD Pro/.test(b.textContent)).click()");
+  await until("!document.querySelector('#flow-list').hidden", 3000, 'goggles Pro card');
+  const pro = String(await js("document.querySelector('#flow-sub').textContent"));
+  if (!/^fpvOS test-units for the VR04 HD Pro FPV Goggles goes on/.test(pro)) fail.push(`goggles Pro card takes another bundle: ${pro}`);
   return fail;
 }
 

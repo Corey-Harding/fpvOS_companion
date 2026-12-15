@@ -21,8 +21,8 @@
 //
 // A stock unit enumerates on the P1's Sirius serial port (1d6b:0101), the
 // same one as a stock P1 Air, and lands in the same USB download gadget:
-// Connect asks whether it is the air unit or a ground unit, since the two
-// have different recoveries. Which ground unit is not asked.
+// Connect asks which unit it is: the air unit and the ground units have
+// different recoveries, and each ground unit's install takes its own bundle.
 // Not run on hardware.
 import { ASCENT_TRANSPORT, ASCENT_PROTOCOL, deviceModeOf } from '../transports/ascent.js';
 import { defineDevice, fpvosVersion } from './common.js';
@@ -73,6 +73,11 @@ export const matchesFpvosP1Gnd = (info) => info.name === 'fpvOS updater'
 
 const NAME = 'BETAFPV VR04 goggles or P1 HD VRX';
 const STOCK = 'stock firmware 1.0.44, 2.0.5, 2.0.6, 2.0.8 or 2.1.4 (the page detects which from its bootloader)';
+const GND_UI = Object.freeze({ name: NAME, title: 'Stock BETAFPV VR04 goggles or P1 HD VRX',
+        confirm: `This is a VR04 HD FPV Goggles, a VR04 HD Pro FPV Goggles or a P1 HD VRX (Standard or Nano) on ${STOCK}.`,
+        ask: `Prepare this unit in the browser and install fpvOS? For the VR04 HD FPV Goggles, the VR04 HD Pro FPV Goggles and the P1 HD VRX (Standard or Nano) on ${STOCK}, kept on external power throughout. `
+          + 'The bundle picked afterwards names the unit. Nothing is written to flash yet; the bootloader is checked first.',
+        restart: '1. Restart stock P1', load: '2. Load P1 recovery', serialName: 'P1 ground unit' });
 
 export const FPVOS_P1_GND = defineDevice({
   meta: {
@@ -99,11 +104,14 @@ export const FPVOS_P1_GND = defineDevice({
       serialFilter: P1_STOCK_USB, hidFilter: P1_HID_FILTER, stockVersions: P1_GND_STOCK_VERSIONS,
       // found by probing (1.0.44 has the v1 bootloader, 2.x the v2 one), v1 first
       stockVersion: P1_AUTO,
-      ui: Object.freeze({ name: NAME, title: 'Stock BETAFPV VR04 goggles or P1 HD VRX',
-        confirm: `This is a VR04 HD FPV Goggles, a VR04 HD Pro FPV Goggles or a P1 HD VRX (Standard or Nano) on ${STOCK}.`,
-        ask: `Prepare this unit in the browser and install fpvOS? For the VR04 HD FPV Goggles, the VR04 HD Pro FPV Goggles and the P1 HD VRX (Standard or Nano) on ${STOCK}, kept on external power throughout. `
-          + 'The bundle picked afterwards names the unit. Nothing is written to flash yet; the bootloader is checked first.',
-        restart: '1. Restart stock P1', load: '2. Load P1 recovery', serialName: 'P1 ground unit' }) }),
+      // Connect asks which ground unit it is (their stock ports look the same): the
+      // install card then takes that unit's own bundle, never the first listed. One
+      // recovery serves all three, so the unit only picks the bundle.
+      units: P1_GND_UNITS.map((u) => Object.freeze({ id: u.id, ui: Object.freeze({ ...GND_UI, name: `BETAFPV ${u.name}`,
+        title: `Stock BETAFPV ${u.name}`, confirm: `This is a BETAFPV ${u.name} on ${STOCK}.`,
+        ask: `Prepare this BETAFPV ${u.name} in the browser and install fpvOS? On ${STOCK}, kept on external power throughout. `
+          + 'Nothing is written to flash yet; the bootloader is checked first.' }) })),
+      ui: GND_UI }),
     // a unit on fpvOS from before the root moved to flash: its recovery refuses these bundles
     installIssues: p1RootIssues,
     identity: { matches: matchesFpvosP1Gnd, normalMatches: (a, b) => matchesFpvosP1Gnd(a) && matchesFpvosP1Gnd(b) },

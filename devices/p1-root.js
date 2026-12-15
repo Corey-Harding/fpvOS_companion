@@ -13,6 +13,16 @@
 // Add the commit of each new P1 release here.
 export const P1_ROOT_FROM_FLASH = Object.freeze(['215bf29', 'e66ce7c', '8f40bc8', 'ee0531f']);
 
+// A release built clean on its tag reports the tag alone ("2026.12.alpha3",
+// scripts/fpvos-version), no commit. Every release from 2026.12 on carries
+// the root on flash (2026.12.alpha1 came after 215bf29, of 2026-12-08); the
+// last release before it was 2026.11.beta1, tagged 2026-11-28.
+export const P1_ROOT_FROM_FLASH_RELEASE = 202612;
+export function releaseCarriesRoot(sdk) {
+  const m = /^(\d{4})\.(\d{2})(?:\.[a-z]+\d+)?(?:\.\d+)?$/.exec(sdk ?? '');
+  return !!m && +m[1] * 100 + +m[2] >= P1_ROOT_FROM_FLASH_RELEASE;
+}
+
 // The commit in "2026.11.beta1+gee0531f0", "2026.11.beta1+g70b18057-hudexpo"
 // or git describe's "2026.11-3-g1234abc"; null for "development" and others.
 export function fpvosCommit(sdk) {
@@ -23,6 +33,7 @@ export function fpvosCommit(sdk) {
 export function p1RootIssues(info, { developer = false } = {}) {
   const commit = fpvosCommit(info?.sdk);
   if (commit && P1_ROOT_FROM_FLASH.some((c) => commit.startsWith(c) || c.startsWith(commit))) return [];
+  if (releaseCarriesRoot(info?.sdk)) return [];
   const running = info?.sdk ? `fpvOS ${info.sdk}` : 'an fpvOS that does not report its version';
   if (developer) {
     return [{ level: 'warn', text: `This unit runs ${running}, which this page does not know to carry the root on flash (fpvOS 215bf29 or later). `

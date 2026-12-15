@@ -418,7 +418,7 @@ test('stock return: bank switch on the P1 Air and SteadyDigital, the Lite on new
   // the Lite: its other bank's stock from fpvOS 2026.11.beta1 on, a reflash before
   const lite = getProfile('ascent-air').meta.stockReturn;
   for (const sdk of ['2026.11.beta1', '2026.11.beta1+g304b4c79', '2026.11.beta1+g304b4c79-dirty', '2026.11',
-    '2027.01']) assert.equal(lite({ sdk }), 'bank-if-kept', sdk);
+    '2027.01', '2026.12.alpha2', '2026.12.alpha3', '2026.12.alpha3+gacccffd0']) assert.equal(lite({ sdk }), 'bank-if-kept', sdk);
   for (const sdk of ['', '2026.10.beta4', '2026.10.beta4-113-g304b4c7', '2026.10.beta4-131-g1234567-dirty',
     '2026.10.beta5', '2026.10', '2026.10.beta3-120-g1234567',
     '2026.09.beta1', 'development', '18.21.10']) assert.equal(lite({ sdk }), 'flash', sdk);

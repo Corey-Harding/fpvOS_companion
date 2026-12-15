@@ -91,6 +91,11 @@ test('fpvOS versions name their commit', () => {
   for (const sdk of ['development', '', undefined, '2026.11.beta1', 'gee0531f0']) assert.equal(fpvosCommit(sdk), null);
   assert.deepEqual(p1RootIssues({ sdk: '2026.11.beta1+g215bf295' }), []);
   assert.deepEqual(p1RootIssues({ sdk: '2026.11.beta1+g8f40bc87-dirty' }), []);
+  // a release built on its tag reports the tag alone: 2026.12 on carries the root on flash
+  for (const sdk of ['2026.12.alpha1', '2026.12.alpha3', '2026.12.beta1', '2026.12.beta1.1', '2026.12', '2027.01.alpha1'])
+    assert.deepEqual(p1RootIssues({ sdk }), [], sdk);
+  for (const sdk of ['2026.11.beta1', '2026.10.beta4.1', '2026.12.alpha3-dirty', '2026.12.alpha3+gdeadbeef', '2026.1'])
+    assert.equal(p1RootIssues({ sdk })[0]?.level, 'error', sdk);
 });
 
 test('a P1 on fpvOS from before the root moved to flash is stopped before anything is sent, unless ?dev', async () => {

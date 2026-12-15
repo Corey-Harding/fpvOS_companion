@@ -62,7 +62,17 @@ export async function ASCENT_FINALIZE_FIRMWARE(ctx) {
   // cancellation before sending it, not only after the reply arrives.
   ctx.runtime.updateTriggered = true;
   ctx.step('upload', 0.8, 'Unit is checking the file');
-  const end = parseFileAck((await ctx.session.request(CMD.FILE_END, undefined, { timeoutMs: 30000, retryMs: 5000 })).payload);
+  // Single-shot, as on the fpvOS path: a second FileEnd may start a second write
+  // while the first is programming the flash. A lost ACK goes to status polling.
+  let f;
+  try {
+    f = await ctx.session.request(CMD.FILE_END, undefined, { timeoutMs: 60000, retryMs: 0 });
+  } catch (e) {
+    if (!(e instanceof TimeoutError)) throw e;
+    ctx.report.log('The file-end reply was lost; querying the install status without resending it.', 'warn');
+    return;
+  }
+  const end = parseFileAck(f.payload);
   ctx.report.log(`file end: status ${end.status}, "${end.detail}"`);
   if (end.status !== 0 || end.detail !== 'OK') throw new Error(`The unit rejected the file: ${end.detail || `status ${end.status}`}`);
 }

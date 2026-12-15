@@ -154,13 +154,15 @@ test('stock preparation: a Sirius port names its board, or every unit it may be'
   const p1 = getProfile('fpvos-p1-air'), gnd = getProfile('fpvos-p1-gnd'), sd = getProfile('fpvos-steadydigital');
   const aio = getProfile('fpvos-p1-aio');
   // every stock P1 is 1d6b:0101: the air unit and the ground units, a recovery each,
-  // and the AIO, which the Flasher Companion installs; which ground unit is not a
-  // choice (the unit tells itself apart)
+  // and the AIO, which the Flasher Companion installs; each ground unit is a choice
+  // of its own, since the install card takes that unit's bundle
   const p1s = preparationsForUsb(P1_STOCK_USB);
   assert.deepEqual(p1s.map((c) => [c.profile.meta.id, c.unit, c.ui.name]), [
     ['fpvos-p1-air', null, 'BETAFPV P1 Air'],
     ['fpvos-p1-aio', null, 'BETAFPV P1 AIO'],
-    ['fpvos-p1-gnd', null, 'BETAFPV VR04 goggles or P1 HD VRX']]);
+    ['fpvos-p1-gnd', 'goggles', 'BETAFPV VR04 HD FPV Goggles'],
+    ['fpvos-p1-gnd', 'goggles-pro', 'BETAFPV VR04 HD Pro FPV Goggles'],
+    ['fpvos-p1-gnd', 'vrx', 'BETAFPV P1 HD VRX (Standard or Nano)']]);
   // the AIO: no browser path at all, only the app, said for systems without one
   assert.equal(aio.meta.preparation.companion, true);
   assert.deepEqual(aio.meta.preparation.serialFilter, P1_STOCK_USB);
@@ -183,7 +185,9 @@ test('stock preparation: a Sirius port names its board, or every unit it may be'
   for (const c of choices.filter((c) => !c.profile.meta.preparation.companion)) for (const k of ['name', 'title', 'confirm', 'ask', 'restart', 'load', 'serialName']) assert.ok(c.ui[k], `${c.ui.name} ui.${k}`);
   assert.equal(new Set(choices.map((c) => c.ui.name)).size, choices.length, 'unique names');
   // one recovery for every ground unit, its device tree the one for any of them
-  assert.equal(gnd.meta.preparation.units, undefined);
+  // ...and Connect asks which ground unit it is, for the bundle the install card takes
+  assert.deepEqual(gnd.meta.preparation.units.map((u) => u.id), ['goggles', 'goggles-pro', 'vrx']);
+  assert.deepEqual(p1s.filter((c) => c.profile === gnd).map((c) => c.unit), ['goggles', 'goggles-pro', 'vrx']);
   assert.deepEqual(Object.keys(P1_GND_RAM_FILES), ['kernel.img', 'betafpv-p1-gnd.dtb', 'recovery-initrd.img']);
   assert.deepEqual(Object.values(P1_GND_RAM_FILES), Object.values(P1_RAM_FILES));
   assert.ok(CONNECT_FILTERS.map(usbKey).includes(usbKey(STEADYDIGITAL_STOCK_USB)), 'Connect offers the stock SteadyDigital');

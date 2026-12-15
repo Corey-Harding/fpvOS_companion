@@ -121,7 +121,7 @@ export function keepsBridgeMode(info) {
   if (!v) return false;
   const { year, month, beta, ahead } = v;
   if (year * 12 + month !== 2026 * 12 + 10) return year * 12 + month > 2026 * 12 + 10;
-  return beta == null || beta > 4 || beta === 4 && ahead >= 45;
+  return v.alpha == null && (beta == null || beta > 4 || beta === 4 && ahead >= 45);
 }
 // The updater's "stock" (the other bank, when it holds stock) came with fpvOS
 // 2026.11.beta1: no 2026.10 build has it.

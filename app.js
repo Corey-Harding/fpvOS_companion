@@ -191,7 +191,7 @@ async function connect() {
     // Several units share that stock port (every stock P1): the user says which.
     const choice = stock.length === 1 ? stock[0] : stock[await chooseOne('Which unit is this?',
       'These units look the same over USB on their stock firmware. Choose the one that is connected: '
-      + 'it decides which recovery is loaded.', stock.map((c) => c.ui.name))];
+      + 'it decides which recovery is loaded and which fpvOS file goes on it.', stock.map((c) => c.ui.name))];
     if (choice) await beginPreparation(port, choice);
     return;
   }
@@ -568,7 +568,9 @@ function setStep(id, patch) {
 
 // The release this unit installs: the newest, the unit's own bundle where
 // there is one per unit (a P1 ground unit), or the file chosen on the card.
-const flowRelease = (choice) => releasesFor(choice.profile).find((e) => !e.unit || !choice.unit || e.unit === choice.unit) ?? null;
+// A bundle per unit is taken only for the unit Connect was told it is: a
+// wrong unit's tree leaves it with no picture, so none is guessed.
+const flowRelease = (choice) => releasesFor(choice.profile).find((e) => (e.unit ? e.unit === choice.unit : true)) ?? null;
 
 // A device for `id`'s step: in the app, the one that appears (no chooser); in
 // a browser, the one picked once the row's button is clicked.
@@ -649,7 +651,7 @@ async function runFlow() {
       const why = selection().issues?.filter((i) => i.level === 'error').map((i) => i.text).join(' ');
       throw new Error(why || 'The install did not start: the page\'s checks refused it (see the log).');
     }
-    if (!state.flashed.ok) throw new Error(state.flashed.text);
+    if (!state.flashed.ok) throw Object.assign(new Error(state.flashed.text), { updateTriggered: state.flashed.writing });
     for (const s of f.steps) if (s.state !== 'done') Object.assign(s, { state: 'done', frac: null, pick: null });
     // "Done in": the unit came back and said it runs the release (installResult)
     const runs = /^Done in/.test(state.flashed.text);
@@ -693,7 +695,9 @@ function flowFailed(id, e) {
   const where = ['restart', 'connect'].includes(id) ? 'Nothing was written to the unit.'
     : id === 'load' ? 'Nothing was written to the unit: the recovery runs in RAM only.'
     : 'Stock is still on its own bank.';
-  f.result = { ok: false, text: `${where} Unplug the unit and its power for five seconds, plug it back in, then press Connect to start again.` };
+  // the unit was told to install: it may still be writing, so no power cut yet
+  const wait = e?.updateTriggered ? 'The unit may still be writing its flash: leave it plugged in and powered for 10 minutes. Then unplug' : 'Unplug';
+  f.result = { ok: false, text: `${where} ${wait} the unit and its power for five seconds, plug it back in, then press Connect to start again.` };
   log(`${f.choice.ui.name}: ${flowStep(id)?.label ?? id} failed: ${text}`, 'warn');
   render();
 }
@@ -1166,11 +1170,15 @@ async function flash({ confirmed = false } = {}) {
     if (after) { state.info = after; state.profile = profileForDevice(after, state.link.port.getInfo()); state.unlockOverride = null; }
     log(state.flashed.text);
   } catch (e) {
-    state.flashed = { ok: false, text: e.message };
+    state.flashed = { ok: false, text: e.message, writing: !!e?.updateTriggered };
     log(`flash failed${stage ? ` at ${stage}` : ''}: ${e.message}`, 'error');
     if (pageWasUpdated(e)) { state.flashed = { ok: false, text: STALE }; log(STALE, 'warn'); }
+    // Once FileEnd went out the unit may be writing its flash (U-Boot and env on a
+    // stock Lite): never advise a power cut then, whatever stage the page last showed.
+    if (e?.updateTriggered)
+      log('The unit may still be writing its flash: leave it plugged in and powered for 10 minutes, then unplug it and its power, plug it back in, and press Connect again.', 'warn');
     // stock's updater stays in update mode until it is power-cycled
-    if (profile.meta.leftInUpdateMode && ['unlock', 'clean', 'upload'].includes(stage))
+    else if (profile.meta.leftInUpdateMode && ['unlock', 'clean', 'upload'].includes(stage))
       log('The unit may still be in update mode: unplug it and its power, plug it back in, then press Connect again.', 'warn');
     const host = profile.meta.diagnostics?.host;
     if (host && profile.meta.describe(info).fpvos)
@@ -2019,7 +2027,7 @@ function renderFlow() {
   const entry = f ? flowRelease(f.choice) : null;
   $('flow-title').textContent = `Install fpvOS on your ${ui.name}`;
   $('flow-sub').textContent = !f ? ''
-    : f.status === 'ready' ? `${entry ? `fpvOS ${entry.release}` : 'fpvOS'} goes on the bank stock is not on: stock stays installed, and still starts if anything fails. Keep the unit on external power until the end.`
+    : f.status === 'ready' ? `${entry ? `fpvOS ${entry.release}${entry.unitName ? ` for the ${entry.unitName}` : ''}` : 'fpvOS'} goes on the bank stock is not on: stock stays installed, and still starts if anything fails. Keep the unit on external power until the end.`
     : f.status === 'running' ? 'Keep the unit plugged in and on power. Each step runs on its own.'
     : '';
   $('flow-exit').disabled = state.busy || state.preparing || state.connecting || f?.status === 'running';
