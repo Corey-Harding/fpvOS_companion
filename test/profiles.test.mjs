@@ -94,6 +94,38 @@ test('air postflash accepts the Lite identity presentation after an H_Sky upgrad
   assert.equal(after.firmware, 'Ascent_H_Sky_18_21_10');
 });
 
+test('a stock 18.21.17 air unit takes the 18.21.10 image under its own version\'s name; others are not renamed', async () => {
+  const image = await prepareFirmware(new File([airImage()], 'Ascent_H_Sky_18_21_10.img'), { profile: air });
+  const on = (firmware) => ({ ...airLegacyInfo, firmware });
+  // the selection: no downgrade warning on an allowed version, the warning kept on another
+  const plan = evaluateSelection({ info: on('Ascent_H_Sky_18_21_17'), profile: air, image });
+  assert.equal(plan.sendAs, 'Ascent_H_Sky_18_21_17.img');
+  assert.equal(plan.downgrade, false);
+  assert.equal(plan.canFlash, true);
+  assert.ok(plan.issues.some((i) => i.level === 'info' && /sent as Ascent_H_Sky_18_21_17\.img/.test(i.text)));
+  assert.ok(!plan.issues.some((i) => i.level === 'warn'));
+  const other = evaluateSelection({ info: on('Ascent_H_Sky_18_21_20'), profile: air, image });
+  assert.equal(other.sendAs, null);
+  assert.equal(other.downgrade, true);
+  assert.ok(other.issues.some((i) => i.level === 'warn' && /older than the device's 18\.21\.20/.test(i.text)));
+  assert.equal(evaluateSelection({ info: on('Ascent_H_Sky_18_21_10'), profile: air, image }).sendAs, null);
+  // stock 18.21.17 back onto 18.21.10, an upgrade: its own name
+  const newer = await prepareFirmware(new File([airImage([18, 21, 17])], 'Ascent_H_Sky_18_21_17.img'), { profile: air });
+  assert.equal(evaluateSelection({ info: on('Ascent_H_Sky_18_21_10'), profile: air, image: newer }).sendAs, null);
+  // the flash: an updater that refuses an older file name takes it, and reports the name it was sent
+  const { unit, session, info } = await openSimulatedDevice(air, { ...on('Ascent_H_Sky_18_21_17'), cleanInfo: { ...airCleanInfo, firmware: 'Ascent_H_Sky_18_21_17' },
+    dataAckLength: 0, enforceRollback: true, installFirmware: true });
+  const logs = [];
+  const after = await flashFirmware(session, air, image, { info, log: (m) => logs.push(m) });
+  assert.deepEqual(unit.starts, ['/tmp/pc/Ascent_H_Sky_18_21_17.img']);
+  assert.equal(after.firmware, 'Ascent_H_Sky_18_21_17');
+  assert.ok(logs.some((m) => /sending the 18\.21\.10 image as Ascent_H_Sky_18_21_17\.img/.test(m)));
+  // without the allow-list the same updater refuses it
+  const { session: s2, info: i2 } = await openSimulatedDevice(air, { ...on('Ascent_H_Sky_18_21_20'), cleanInfo: { ...airCleanInfo, firmware: 'Ascent_H_Sky_18_21_20' },
+    dataAckLength: 0, enforceRollback: true, installFirmware: true });
+  await assert.rejects(flashFirmware(s2, air, image, { info: i2 }));
+});
+
 test('air zero-length acknowledgments still reject failed writes and incorrect counts without retrying', async () => {
   const image = await prepareFirmware(new File([airImage()], 'Ascent_H_Sky_18_21_10.img'), { profile: air });
   for (const opts of [{ dataAckLength: 0, rejectData: true }, { dataAckLength: 0, badDataCount: true },

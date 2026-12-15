@@ -2,7 +2,7 @@
 // 128-byte ASW header followed by five components; not the VRX OTRA layout.
 import { crc32 } from '../checksum.js';
 import { ASCENT_TRANSPORT } from '../transports/ascent.js';
-import { aswBoard } from '../firmware.js';
+import { aswBoard, compareVersions } from '../firmware.js';
 import { defineDevice, aswImage, sameFactoryIdentity, formatHex, stockFirmware, fpvosVersion, parseFpvosVersion } from './common.js';
 import { ASCENT_ENTER_UPDATE, VERIFY_UPDATE_MODE, ASCENT_FLASH_STEPS, ASCENT_POSTFLASH_STEPS } from '../stages/ascent.js';
 
@@ -68,6 +68,21 @@ export function parseAirImage(bytes, fileName = '') {
     warnings.push(`The file name says ${m.slice(1).join('.')} but the image is ${r.versionText}; it will be sent as ${r.remoteName}.`);
   }
   return r;
+}
+
+// Stock versions whose updater takes an image older than itself when the file
+// is named for its own version (it reads the version from the name): fpvOS's
+// image is built on 18.21.10, so a unit on 18.21.17 gets it under that name.
+export const STOCK_ALLOW = Object.freeze(['18.21.10', '18.21.17']);
+// The name to send `parsed` under to the unit `info`: its own version's when
+// both versions are allowed and the image is the older one, else null (the
+// image's own name).
+export function airUploadName(info, parsed) {
+  const unit = /^Ascent_H_Sky_(\d+)_(\d+)_(\d+)$/.exec(info?.firmware ?? '');
+  if (!unit || !parsed?.version) return null;
+  const have = unit.slice(1).map(Number), image = parsed.version;
+  if (!STOCK_ALLOW.includes(have.join('.')) || !STOCK_ALLOW.includes(image.join('.'))) return null;
+  return compareVersions(image, have) < 0 ? `Ascent_H_Sky_${have.join('_')}.img` : null;
 }
 
 const matchesAir = (info) => /^(Ascent_H_Sky|Ascent_Lite(?:_?\+|_plus)?|Ascent_Lite_Plus)$/i.test(info.name ?? '')
@@ -140,6 +155,7 @@ export const ASCENT_AIR = defineDevice({
     leftInUpdateMode: (info) => info.name === 'Ascent' && info.hardware === 'FPV-Edu-Sky-V0.0-0.0'
       && /^Ascent_H_Sky_\d+_\d+_\d+$/.test(info.firmware ?? ''),
     updateModeModel: 'Caddx Ascent Lite or Lite+',
+    uploadName: airUploadName,
     identity: { matches: matchesAir, normalMatches: airNormalMatches, updateMatches: airUpdateMatches },
     image: aswImage({ prefix: 'Ascent_H_Sky', board: 3, parse: parseAirImage,
       checks: (p) => [['CRC-32', p.crcStored == null ? '' : p.crcStored === p.crcCalc

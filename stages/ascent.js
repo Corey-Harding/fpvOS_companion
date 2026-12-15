@@ -34,11 +34,14 @@ export async function ASCENT_START_FIRMWARE(ctx) {
   await ctx.session.request(CMD.REMOTE_UPGRADE, undefined, { timeoutMs: 30000 });
   ctx.checkCancelled();
   const { bytes, md5, parsed } = ctx.image;
-  const remotePath = `/tmp/pc/${parsed.remoteName}`;
+  const sendAs = ctx.profile.meta.uploadName?.(ctx.originalDevice, parsed) ?? null;
+  const name = ctx.runtime.remoteName = sendAs ?? parsed.remoteName;
+  const remotePath = `/tmp/pc/${name}`;
   ctx.step('upload', 0.08, 'Sending the firmware');
+  if (sendAs) ctx.report.log(`sending the ${parsed.versionText} image as ${sendAs}, the name the unit's ${ctx.originalDevice.firmware.replace(/^Ascent_H_Sky_/, '').replaceAll('_', '.')} updater takes`);
   ctx.report.log(`file ${remotePath}, ${bytes.length} bytes, md5 ${md5}`);
   await ctx.session.request(CMD.FILE_START, encodeFileStart({ md5hex: md5, length: bytes.length,
-    remotePath, localPath: `/fpvos-flasher/${parsed.remoteName}` }));
+    remotePath, localPath: `/fpvos-flasher/${name}` }));
   await sleep(100);
 }
 
@@ -115,7 +118,9 @@ export function VERIFY_INSTALLED_FIRMWARE(ctx) {
       const identity = ({ name, hardware, serial }) => JSON.stringify({ name, hardware, serial });
       throw new Error(`The reconnected device does not match the original hardware profile/identity. Before: ${identity(ctx.originalDevice)}; after: ${identity(after)}.`);
     }
-    if (after.firmware !== ctx.image.parsed.remoteName.replace(/\.img$/, '')) {
+    // a renamed image may report either name: stock's updater records the file's
+    const names = [ctx.image.parsed.remoteName, ctx.runtime.remoteName].filter(Boolean).map((n) => n.replace(/\.img$/, ''));
+    if (!names.includes(after.firmware)) {
       throw new Error(`Installed firmware does not match the requested image: ${after.firmware || 'unknown'}.`);
     }
   }

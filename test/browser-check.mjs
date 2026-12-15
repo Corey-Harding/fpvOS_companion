@@ -217,7 +217,7 @@ async function p1StockDetection() {
   return fail;
 }
 
-async function scenario(name, query, { reselect, file = img, source = img, profile = 'ascent-air', unlock = false, bootstrap = false }) {
+async function scenario(name, query, { reselect, file = img, source = img, profile = 'ascent-air', unlock = false, bootstrap = false, sentAs = null }) {
   console.log(`--- ${name}`);
   await connectedPage(query);
   if (profile === 'fpvos-p1-air') {
@@ -232,6 +232,9 @@ async function scenario(name, query, { reselect, file = img, source = img, profi
     throw new Error(`${name}: wrong detected hardware profile`);
   }
   await until("!document.querySelector('#flash').disabled", 5000, 'flash enabled');
+  if (sentAs && !await js(`document.querySelector('#checks').textContent.includes(${JSON.stringify(`sent as ${sentAs}`)}) && !/may refuse it/.test(document.querySelector('#checks').textContent)`)) {
+    throw new Error(`${name}: the checks do not say the image is sent as ${sentAs}: ${await js("document.querySelector('#checks').textContent")}`);
+  }
   if (unlock) {
     if (await js("document.querySelector('#unlock-before-flash').disabled")) throw new Error('unlock unavailable');
     if (!await js("document.querySelector('#unlock-before-flash').checked")) throw new Error('downgrade did not auto-select unlock');
@@ -275,7 +278,7 @@ async function scenario(name, query, { reselect, file = img, source = img, profi
   if (r.mode !== 'normal') fail.push(`unit ends in ${r.mode} mode`);
   if (reselect && r.requested < (bootstrap ? 1 : 2)) fail.push(`missing port reselection (${r.requested})`);
   if (!reselect && r.requested) fail.push('asked for the port without need');
-  const expectedName = profile === 'fpvos-p1-air' ? 'fpvos.fwu' : path.basename(source);
+  const expectedName = sentAs ?? (profile === 'fpvos-p1-air' ? 'fpvos.fwu' : path.basename(source));
   if (r.remotePath !== `/tmp/pc/${expectedName}`) fail.push(`wrong remote filename: ${r.remotePath}`);
   if (unlock && (r.starts.length !== 3 || r.reboots[0] !== 'normal' || r.cmds.filter(c => /FILE_END/.test(c)).length !== 1)) fail.push('unlock staging/reboot/update trigger order was wrong');
   if (bootstrap && (r.starts.length !== 4 || r.starts[0] !== '/usrdata/fpvos-update' || r.starts[1] !== '/usrdata/fpvos-bootstrap.sh'
@@ -1187,6 +1190,7 @@ try {
   failures.push(...await scenario('kept', '?fw=17_5_3', { reselect: false }));
   failures.push(...await scenario('zip', '', { reselect: false, file: zip }));
   failures.push(...await scenario('xz', '', { reselect: false, file: xzFile }));
+  failures.push(...await scenario('stock-18.21.17', '?fw=18_21_17', { reselect: false, sentAs: 'Ascent_H_Sky_18_21_17.img' }));
   failures.push(...await scenario('lost', '?regrant=0', { reselect: true }));
   failures.push(...await pickedPortBusy());
   failures.push(...await leftInUpdateMode('lite left in update mode', '?airMode=clean', 'Caddx Ascent Lite or Lite+'));

@@ -83,7 +83,10 @@ export function evaluateSelection({ info = null, profile = null, image = null, s
   const have = info && profile ? profile.meta.deviceVersion(info) : null;
   const matching = !!profile && (parsed?.profileId === profile.meta.id || bootstrapSelected) && !parsed.errors.length;
   const comparison = matching && have && parsed.version ? compareVersions(parsed.version, have) : null;
-  const downgrade = comparison != null && comparison < 0;
+  // an older image this unit's updater takes under its own version's name
+  const sendAs = matching ? profile.meta.uploadName?.(info, parsed) ?? null : null;
+  const downgrade = comparison != null && comparison < 0 && !sendAs;
+  if (sendAs) issues.push({ level: 'info', text: `The image (${parsed.versionText}) is older than the device's ${have.join('.')}: it will be sent as ${sendAs}, the name the device's updater takes.` });
   if (downgrade) issues.push({ level: 'warn', text: `The image (${parsed.versionText}) is older than the device's ${have.join('.')}. The device may refuse it.` });
   if (comparison === 0) issues.push({ level: 'info', text: `Same version number as the device (${have.join('.')}).` });
   const unlockAvailable = !bootstrapRequested && !!profile?.meta.unlock?.supported(info);
@@ -92,7 +95,7 @@ export function evaluateSelection({ info = null, profile = null, image = null, s
   const maxChunk = profile?.transport.maxChunk ?? 0;
   const executionProfile = bootstrapSelected ? getProfile('fpvos-ar9311') : profile;
   return Object.freeze({ profile, executionProfile, bootstrapSelected, issues: Object.freeze(issues), downgrade, unlockAvailable, automaticUnlock, unlockSelected,
-    currentVersion: have, canFlash: !!(info && profile && matching && image.md5 && !issues.some((c) => c.level === 'error')),
+    currentVersion: have, sendAs, canFlash: !!(info && profile && matching && image.md5 && !issues.some((c) => c.level === 'error')),
     chunkSize: info?.maxChunk > 0 ? Math.min(info.maxChunk, maxChunk) : maxChunk });
 }
 
