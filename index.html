@@ -239,6 +239,17 @@
   }
   .notice button { margin-left: 10px; }
   #start-note { margin: 14px 0 6px; }
+  /* a test catalog from a gist (gist-catalog.js) in place of the published one */
+  #gist-banner { margin: 0 0 14px; border-left-color: var(--warn); background: color-mix(in srgb, var(--warn) 12%, transparent); }
+  #gist-banner[data-state="error"] { border-left-color: var(--error); background: color-mix(in srgb, var(--error) 12%, transparent); }
+  #gist-banner strong { display: block; color: var(--warn); letter-spacing: 0.08em; text-transform: uppercase; font-size: 12.5px; }
+  #gist-banner .actions { margin-top: 6px; display: flex; gap: 14px; flex-wrap: wrap; }
+  #gist-banner .actions button { margin: 0; }
+  #test-images .row { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+  #test-images input[type=text] { flex: 1; min-width: 260px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px;
+    background: var(--ground); color: var(--text); font: inherit; font-size: 14px; }
+  #test-images input[type=text]:focus { outline: none; border-color: var(--accent); }
+  #test-images label { display: inline-flex; gap: 8px; margin-top: 8px; color: var(--quiet); }
   /* the install flow: the landing steps aside, the unit's card takes the page */
   #start[data-flow] .landing { display: none; }
   #start[data-flow] > details > summary { display: none; }
@@ -688,6 +699,13 @@
     <strong>Experimental</strong>
     Use at your own risk.
   </div>
+  <div id="gist-banner" class="notice" role="status" hidden>
+    <strong>Test images</strong>
+    <span id="gist-banner-text"></span>
+    <div class="actions"><a id="gist-link" target="_blank" rel="noopener" hidden>Open the gist ↗</a>
+      <button id="gist-copy" class="link" hidden>Copy a link to share</button>
+      <button id="gist-normal" class="link">Use the published catalog</button></div>
+  </div>
   <!-- Nothing connected: one button, and help for when the device is not found. -->
   <section class="panel" id="start">
     <!-- Installing from stock: the flow takes the page (the device list and
@@ -896,6 +914,16 @@
       </div>
     </details>
   </section>
+  <details id="test-images" class="panel quiet">
+    <summary>Test images</summary>
+    <p class="note">Install images from a public GitHub gist instead of the published releases: a gist holding a
+      catalog.json (made by tools/make-gist-catalog.mjs) and the images it lists. A link with ?gist=&lt;id&gt; does the same.</p>
+    <div class="row"><input id="gist-input" type="text" placeholder="Gist id or address" spellcheck="false" autocomplete="off">
+      <button id="gist-use">Use</button></div>
+    <label><input id="gist-remember" type="checkbox"> Remember on this browser</label>
+    <p id="gist-current" class="note" hidden></p>
+    <p id="gist-status" class="note" role="alert"></p>
+  </details>
   </div>
 
   <!-- Everything else, out of the way. -->

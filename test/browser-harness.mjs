@@ -5,7 +5,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 
-export const PUBLIC_ASSETS = new Set(['index.html', 'app.js', 'flasher.js', 'firmware.js', 'prepare-support.js', 'hud-config.js', 'desktop-recipe.js', 'desktop-shim.js', 'recipes/p1-aio.js', 'recipes/p1-aio-recipe.js', 'recipes/p1-aio-loader.js',
+export const PUBLIC_ASSETS = new Set(['index.html', 'app.js', 'gist-catalog.js', 'flasher.js', 'firmware.js', 'prepare-support.js', 'hud-config.js', 'desktop-recipe.js', 'desktop-shim.js', 'recipes/p1-aio.js', 'recipes/p1-aio-recipe.js', 'recipes/p1-aio-loader.js',
   'assets/p1-aio-installer/install.sh', 'assets/p1-aio-installer/proc-mtd.expected', 'assets/p1-aio-installer/README.txt', 'assets/p1-aio-installer/stock-2.1.2-gpt-primary.bin', 'assets/p1-aio-installer/gpt-tail.bin', 'assets/p1-aio-installer/stock-2.1.2-gpt-primary-updater.bin', 'assets/p1-aio-installer/gpt-tail-updater.bin', 'assets/p1-aio-installer/stock-2.1.2-gpt-backup-bank1.bin', 'assets/p1-aio-installer/gpt-head.bin',
   'devices/index.js', 'devices/common.js', 'devices/ascent-air.js', 'devices/ascent-vrx.js', 'devices/fpvos-ar9311.js', 'devices/fpvos-p1-air.js', 'devices/fpvos-p1-aio.js', 'devices/fpvos-p1-gnd.js', 'devices/fpvos-steadydigital.js', 'devices/fpvos-vrx-pro.js', 'devices/fpvos-bundle.js', 'devices/p1-root.js',
   'stages/ascent.js', 'stages/vrx-unlock.js', 'stages/fpvos.js', 'stages/ar9311-bootstrap.js', 'stages/p1-bootstrap.js', 'stages/location.js', 'stages/vrx-stock-restore.js', 'location.js', 'zones.js', 'lzo.js', 'transports/p1-hid.js', 'transports/ascent.js', 'transports/web-serial.js',
@@ -29,7 +29,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // open a dialog. BROWSER_CHECK_PATIENCE sets it.
 const PATIENCE = Number(process.env.BROWSER_CHECK_PATIENCE) || (process.env.CI ? 4 : 1);
 
-export async function openBrowser({ root, out, permission, headless = true, onProblem = () => {}, extra = {} }) {
+// onEvent: every other CDP event, { method, params } (a test answering requests itself: Fetch.requestPaused)
+export async function openBrowser({ root, out, permission, headless = true, onProblem = () => {}, onEvent = () => {}, extra = {} }) {
   const server = http.createServer((req, res) => {
     const name = new URL(req.url, 'http://localhost').pathname.slice(1) || 'index.html';
     if (!PUBLIC_ASSETS.has(name) && !extra[name]) { res.writeHead(404).end(); return; }
@@ -149,7 +150,7 @@ export async function openBrowser({ root, out, permission, headless = true, onPr
         const text = d.method === 'Runtime.exceptionThrown' ? d.params.exceptionDetails.exception?.description ?? d.params.exceptionDetails.text
           : d.params.args.map((a) => a.value ?? a.description).join(' ');
         problems.push(text); onProblem(text);
-      }
+      } else if (d.method) onEvent(d);
     };
     const version = await cdp('Browser.getVersion', {}, false);
     const { targetId } = await cdp('Target.createTarget', { url: 'about:blank' }, false);

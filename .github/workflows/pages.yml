@@ -45,13 +45,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: node --test test/test.mjs test/archive.test.mjs test/profiles.test.mjs test/unlock.test.mjs test/fpvos.test.mjs test/bootstrap.test.mjs test/p1-bootstrap.test.mjs test/location.test.mjs test/hardware-matrix.test.mjs test/steadydigital-prepare.test.mjs test/prepare-support.test.mjs test/catalog-units.test.mjs test/companion-pages.test.mjs test/desktop-recipe.test.mjs test/p1-aio-recipe.test.mjs test/p1-aio-loader.test.mjs test/export.test.mjs
+      - run: node --test test/test.mjs test/archive.test.mjs test/profiles.test.mjs test/unlock.test.mjs test/fpvos.test.mjs test/bootstrap.test.mjs test/p1-bootstrap.test.mjs test/location.test.mjs test/hardware-matrix.test.mjs test/steadydigital-prepare.test.mjs test/prepare-support.test.mjs test/catalog-units.test.mjs test/companion-pages.test.mjs test/desktop-recipe.test.mjs test/p1-aio-recipe.test.mjs test/p1-aio-loader.test.mjs test/export.test.mjs test/gist-catalog.test.mjs
       - name: P1 recovery image
         run: |
           python3 tools/package-p1-recovery.py --check
           python3 tools/package-p1-gnd-recovery.py --check
       - name: Browser integration (simulated devices)
         run: node test/browser-check.mjs
+      - name: Browser integration (a test catalog from a gist, GitHub faked)
+        run: node test/gist-browser-check.mjs
       - name: Browser check screenshots
         # what the page showed when a step failed
         if: failure()

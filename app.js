@@ -21,6 +21,7 @@ import { SIDES, SPOTS, FIELDS, DEFAULTS, spotKey, choicesFor, readHudConfig, wri
 import { vrxStockRestore, unitStockRoot, VRX_STOCK_ROOTS } from './stages/vrx-stock-restore.js';
 import { browserPrepareSupport, recoveryAppDownload, recoveryAppUrl } from './prepare-support.js';
 import { desktopApp, recipeFor, stepsOf, runRecipe } from './desktop-recipe.js';
+import { chosenGist, parseGistRef, readGist, refText, remember, testWarning, verifyDownload } from './gist-catalog.js';
 
 const isOurs = (port) => !!profileForUsb(port.getInfo());
 const hex4 = (n) => (n ?? 0).toString(16).padStart(4, '0');
@@ -48,6 +49,7 @@ const state = {
   downloading: false,
   catalog: undefined, // published releases, newest first; undefined while loading, null when none
   catalogUrl: null,   // where that list was read from: its files are resolved against it
+  gist: null,        // a test catalog from a gist (gist-catalog.js): { ref, remembered, loading, error, info }, or null
   pick: '',          // what the main button flashes: a release tag, 'file', 'test:<path>', or '' for nothing
   localFile: null,   // the file the user chose, kept to go back to it from a release
   tests: [],         // test builds in test-firmware/: [{ path, url }], newest folder first
@@ -444,6 +446,7 @@ async function recipeStep(id, extra = {}) {
   const password = $('recipe-password').value;
   if (step.fwu && !entry && !own) { status('This page lists no fpvOS release for this unit: choose its .fwu file above.'); return; }
   if (step.password && !$('recipe-password-row').hidden && !password) { status(`Enter ${recipe.password.label.replace(/^./, (c) => c.toLowerCase())} first.`); return; }
+  if (step.fwu && !own && entry.test && !await askTest(entry, choice.ui.name)) return;
   state.preparing = true;
   render();
   try {
@@ -452,7 +455,7 @@ async function recipeStep(id, extra = {}) {
       status(`Downloading fpvOS ${entry.release}…`);
       bar.hidden = false;
       fwu = await download(new URL(entry.file, state.catalogUrl ?? new URL('firmware/catalog.json', location.href)), entry.name, entry.size,
-        (frac) => fill(frac));
+        (frac) => fill(frac), entry.sha256);
       log(`downloaded ${entry.file}: ${formatBytes(fwu.size)}`);
     }
     const said = await runRecipe(recipe, id, { fwu, password: password || null, ...extra, onUpdate: (u) => {
@@ -595,6 +598,7 @@ async function runFlow() {
   const prep = profile.meta.preparation;
   const entry = flowRelease(f.choice), own = $('flow-file').files?.[0] ?? null;
   if (!entry && !own) { $('flow-file-row').hidden = false; f.result = { ok: false, text: 'Choose the unit\'s fpvOS file (.fwu) first.' }; renderFlow(); return; }
+  if (!own && entry.test && !await askTest(entry, ui.name)) return;
   f.status = 'running'; f.result = null;
   for (const s of f.steps) Object.assign(s, { state: 'todo', detail: '', frac: null, pick: null });
   let at = 'restart';
@@ -811,6 +815,14 @@ async function caddxRestore(opened) {
 // point at a catalog elsewhere, { catalog: URL } (a gist's, whose files are
 // links pinned to a revision), followed once - as the Flasher Companion app does.
 async function loadCatalog() {
+  const chosen = chosenGist(location.search, storage());
+  if (chosen) { await loadGistCatalog(chosen); return; }
+  if (state.gist) {   // back from a test catalog: none of its releases stays on offer
+    state.catalog = undefined;
+    if (state.image?.catalog) { state.image = null; state.flashed = null; }
+  }
+  state.gist = null;
+  renderGist();
   let catalog = null;
   let url = new URL('firmware/catalog.json', location.href);
   const read = async (u) => {
@@ -849,6 +861,96 @@ function showCards(catalogUrl) {
   log(`VRX Pro card: fpvOS ${card.release}, ${card.name}`);
 }
 
+// ----------------------------------------------------------- test images --
+// A test catalog from a public gist (gist-catalog.js), in place of the page's
+// own: ?gist=<id or address>, or the Test images field. The banner says so,
+// from which gist, and leads back to the published catalog.
+async function loadGistCatalog({ ref, remembered, given }) {
+  testWarned = null;
+  state.gist = { ref, remembered, loading: !!ref, error: ref ? null : `${JSON.stringify(given)} is not a gist id or address.`, info: null };
+  state.catalog = ref ? undefined : null;
+  state.catalogUrl = null;
+  renderGist();
+  render();
+  if (!ref) { log(`test catalog: ${state.gist.error}`, 'error'); return; }
+  log(`test catalog: gist ${refText(ref)}${remembered ? ' (remembered on this browser)' : ''}`);
+  try {
+    const info = await readGist(ref);
+    if (state.gist?.ref !== ref) return;   // another gist was chosen meanwhile
+    Object.assign(state.gist, { loading: false, info });
+    state.catalog = info.releases;
+    state.catalogUrl = new URL(info.apiUrl);
+    log(`test catalog: ${info.owner ?? '?'}/${info.id} at ${info.revision?.slice(0, 7) ?? 'its latest'}: ${info.releases.map((r) => r.release).join(', ')}`);
+    for (const p of info.problems) log(`test catalog: ${p}`, 'warn');
+  } catch (e) {
+    if (state.gist?.ref !== ref) return;
+    Object.assign(state.gist, { loading: false, error: e.message });
+    state.catalog = null;
+    log(`test catalog: ${e.message}`, 'error');
+  }
+  if (!releasesFor(state.profile).some((e) => e.key === state.pick) && !pickedIsFile()) state.pick = '';
+  if (state.image?.catalog) { state.image = null; state.flashed = null; }
+  renderGist();
+  render();
+}
+
+// this browser's storage, or null where it is refused (reading localStorage can throw)
+const storage = () => { try { return window.localStorage; } catch { return null; } };
+
+function useGist(ref, { keep }) {
+  if (state.busy) { $('gist-status').textContent = 'Wait for the install to finish.'; return; }
+  const url = new URL(location.href);
+  if (ref) url.searchParams.set('gist', refText(ref)); else url.searchParams.delete('gist');
+  history.replaceState(history.state, '', url);
+  remember(storage(), keep ? ref : null);
+  state.pick = state.pick === 'file' ? 'file' : '';
+  loadCatalog();
+}
+
+function renderGist() {
+  const g = state.gist, banner = $('gist-banner');
+  banner.hidden = !g;
+  $('gist-current').hidden = !g;
+  if (!g) return;
+  const info = g.info;
+  const name = info ? `${info.owner ? `${info.owner}/` : ''}${info.id}` : g.ref ? refText(g.ref) : '';
+  $('gist-banner-text').textContent = g.loading ? `Reading the test catalog from gist ${name}…`
+    : g.error ? `Test catalog: ${g.error}`
+    : `Test catalog from gist ${name}${info.description ? ` (“${info.description}”)` : ''}, `
+      + `${info.pinned ? 'pinned at' : 'revision'} ${info.revision?.slice(0, 7) ?? '?'}${info.updated ? `, updated ${new Date(info.updated).toLocaleString()}` : ''}. `
+      + `Its images are not fpvOS releases.${info.problems.length ? ' Some of its entries were left out (see the log).' : ''}`
+      + `${g.remembered ? ' Remembered on this browser.' : ''}`;
+  banner.dataset.state = g.loading ? 'loading' : g.error ? 'error' : 'ok';
+  const link = $('gist-link');
+  link.hidden = !info;
+  if (info) link.href = info.htmlUrl;
+  $('gist-copy').hidden = !info;
+  $('gist-current').textContent = g.ref ? `In use: gist ${refText(g.ref)}${g.remembered ? ', remembered on this browser' : ''}.` : '';
+}
+
+// The warning before a test image, for an install that does not stop at flash()'s own question.
+let testWarned = null;
+async function askTest(entry, model) {
+  const ok = await ask(`Install the test image ${entry.release} on your ${model}?`, testWarning(entry), 'Install the test image');
+  testWarned = ok ? entry.key : null;
+  return ok;
+}
+
+function initGist() {
+  const input = $('gist-input'), status = $('gist-status');
+  const use = () => {
+    const ref = parseGistRef(input.value);
+    status.textContent = ref ? '' : 'Give a gist id (like 0123456789abcdef0123) or a gist address.';
+    if (ref) useGist(ref, { keep: $('gist-remember').checked });
+  };
+  $('gist-use').onclick = use;
+  input.onkeydown = (e) => { if (e.key === 'Enter') use(); };
+  $('gist-normal').onclick = () => useGist(null, { keep: false });
+  $('gist-copy').onclick = () => navigator.clipboard.writeText(location.href).then(() => log(`copied ${location.href}`)).catch(() => {});
+  const chosen = chosenGist(location.search, storage());
+  if (chosen?.ref) { input.value = refText(chosen.ref); $('gist-remember').checked = chosen.remembered; }
+}
+
 // The published images for a device, newest first: [{ release, key, ...image }],
 // one per release, or one per unit of it where the device has a bundle per
 // unit (key: what the firmware choice holds, the release or release/unit).
@@ -863,7 +965,7 @@ const pickedIsFile = () => state.pick === 'file' || state.pick.startsWith('test:
 const pickedFile = () => state.pick === 'file' ? state.localFile
   : state.testFile && state.pick === `test:${state.testFile.path}` ? state.testFile.file : null;
 
-async function download(url, name, size, onProgress) {
+async function download(url, name, size, onProgress, sha256 = null) {
   const r = await fetch(url, { cache: 'no-cache' });
   if (!r.ok) throw new Error(`the server answered ${r.status}`);
   const total = size || Number(r.headers.get('content-length')) || 0;
@@ -876,7 +978,10 @@ async function download(url, name, size, onProgress) {
     got += value.length;
     if (total) onProgress(Math.min(got / total, 1));
   }
-  return new File(parts, name);
+  const file = new File(parts, name);
+  // its size and SHA-256 as listed; the MD5 once opened (loadFile)
+  await verifyDownload(new Uint8Array(await file.arrayBuffer()), { size, sha256 });
+  return file;
 }
 
 // ------------------------------------------------------------ test builds --
@@ -991,7 +1096,7 @@ async function go({ confirmed = false } = {}) {
   let file;
   try {
     file = await download(new URL(entry.file, state.catalogUrl ?? new URL('firmware/catalog.json', location.href)), entry.name, entry.size,
-      (frac) => setProgress({ stage: 'download', frac, text }));
+      (frac) => setProgress({ stage: 'download', frac, text }), entry.sha256);
     log(`downloaded ${entry.file}: ${formatBytes(file.size)}`);
   } catch (e) {
     state.flashed = { ok: false, text: `The download failed (${e.message}). Check the internet connection and try again.` };
@@ -1033,11 +1138,13 @@ async function flash({ confirmed = false } = {}) {
   const session = state.session, info = state.info, plan = selection();
   const unlock = plan.unlockSelected;
   const model = profile.meta.describe(info).model;
-  const title = img.catalog ? `Install fpvOS ${img.catalog.release} on your ${model}?`
+  const title = img.catalog?.test ? `Install the test image ${img.catalog.release} on your ${model}?`
+    : img.catalog ? `Install fpvOS ${img.catalog.release} on your ${model}?`
     : `${unlock ? 'Unlock and flash' : 'Flash'} ${img.parsed.remoteName}?`;
-  const ok = confirmed || await ask(title,
-    `${plan.bootstrapSelected ? 'Upload the experimental RAM updater, then select this VRX’s new USB port. Disconnect other VRXs. No backup export is performed. ' : ''}${unlock ? profile.meta.unlock.notice + ' ' : ''}${plan.executionProfile.meta.notices.flash} This flasher is experimental: use it at your own risk.`,
-    img.catalog ? 'Install' : unlock ? 'Unlock and flash' : 'Flash');
+  // a test catalog's image: warned of here, or by the install card before it started (testWarned)
+  const ok = (confirmed && (!img.catalog?.test || testWarned === img.catalog.key)) || await ask(title,
+    `${img.catalog?.test ? `${testWarning(img.catalog)} ` : ''}${plan.bootstrapSelected ? 'Upload the experimental RAM updater, then select this VRX’s new USB port. Disconnect other VRXs. No backup export is performed. ' : ''}${unlock ? profile.meta.unlock.notice + ' ' : ''}${plan.executionProfile.meta.notices.flash} This flasher is experimental: use it at your own risk.`,
+    img.catalog?.test ? 'Install the test image' : img.catalog ? 'Install' : unlock ? 'Unlock and flash' : 'Flash');
   if (!ok || !canFlash() || state.image !== img || state.profile !== profile || state.session !== session
     || state.info !== info || selection().unlockSelected !== unlock) return;
 
@@ -1697,7 +1804,7 @@ function render() {
   if (!state.pick && releases.length && !releases[0].unit) state.pick = releases[0].key;
   if (!state.pick && state.localFile) state.pick = 'file';
   const options = [...releases.map((e) => [e.key,
-    `fpvOS ${e.release}${e.unitName ? ` · ${e.unitName}` : ''}${e.release === releases[0].release ? ' · latest' : ''}`]),
+    `fpvOS ${e.release}${e.unitName ? ` · ${e.unitName}` : ''}${e.test ? ' · test image' : e.release === releases[0].release ? ' · latest' : ''}`]),
     // a test build's folder (one per build) is a line under its name in the list
     ...state.tests.map((t) => [`test:${t.path}`, `${t.path.split('/').pop()} · test`,
       t.path.includes('/') ? t.path.slice(0, t.path.lastIndexOf('/')) : '']),
@@ -1803,7 +1910,7 @@ function render() {
   $('flash').textContent = state.downloading ? 'Downloading…'
     : state.operation ? (fromCatalog ? 'Installing…' : 'Flashing…')
     : pickedIsFile() ? (plan.unlockSelected ? 'Unlock and flash' : 'Flash this file')
-    : entry ? `Install fpvOS ${entry.release}${entry.unitName ? ` · ${entry.unitName}` : ''}` : 'Install';
+    : entry ? `Install ${entry.test ? 'the test image' : 'fpvOS'} ${entry.release}${entry.unitName ? ` · ${entry.unitName}` : ''}` : 'Install';
   $('cancel').hidden = !state.operation || !['unlock', 'clean', 'upload'].includes(currentStage);
   $('progress').hidden = !state.operation && !state.downloading && !state.flashed;
   $('keep-plugged').hidden = !state.operation;
@@ -1965,6 +2072,7 @@ function init() {
   document.body.dataset.shown = view();
   setInterval(readTemp, TEMP_EVERY);
   render();
+  initGist();
   loadCatalog();
   loadTests();
   // a build copied into test-firmware/ while the page was open
