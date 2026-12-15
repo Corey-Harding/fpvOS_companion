@@ -591,3 +591,81 @@ fn second_start(stream: std::os::unix::net::UnixStream, gist: Option<&gist::Gist
         .expect("fpvOS Companion (handing over)");
     std::process::exit(0)
 }
+
+#[cfg(test)]
+mod acl_tests {
+    use tauri::utils::url::UrlPattern;
+    use tauri::Url;
+
+    const CAPABILITY: &str = include_str!("../capabilities/default.json");
+    const BUILD_RS: &str = include_str!("../build.rs");
+    const MAIN_RS: &str = include_str!("main.rs");
+    const SHIM: &str = include_str!("../../desktop-shim.js");
+
+    fn capability() -> serde_json::Value {
+        serde_json::from_str(CAPABILITY).unwrap()
+    }
+
+    fn allowed(url: &str) -> bool {
+        let url = Url::parse(url).unwrap();
+        capability()["remote"]["urls"].as_array().unwrap().iter().any(|p| p.as_str().unwrap().parse::<UrlPattern>().unwrap().test(&url))
+    }
+
+    // The URL Tauri checks is the page's on macOS and Linux (postMessage),
+    // but on Windows the IPC request's Origin header: no path at all.
+    #[test]
+    fn the_companion_pages_reach_the_commands_on_every_system() {
+        for url in [
+            "https://gehee.github.io",
+            "https://gehee.github.io/",
+            "https://gehee.github.io/fpvOS_companion/",
+            "https://gehee.github.io/fpvOS_companion/?gist=abc",
+            "https://gehee.github.io/fpvOS_companion/preview/",
+            "http://localhost:8000",
+            "http://127.0.0.1:8000/",
+        ] {
+            assert!(allowed(url), "{url} is refused");
+        }
+        for url in ["https://example.com", "https://gehee.github.io.example.com", "http://gehee.github.io", "https://evil.github.io"] {
+            assert!(!allowed(url), "{url} is allowed");
+        }
+    }
+
+    fn quoted_after<'a>(text: &'a str, start: &str, end: &str) -> Vec<&'a str> {
+        let body = &text[text.find(start).unwrap() + start.len()..];
+        let body = &body[..body.find(end).unwrap()];
+        body.split('"').skip(1).step_by(2).collect()
+    }
+
+    // Every command the page calls is registered (build.rs), handled
+    // (generate_handler!) and granted (allow-<name>): a missing one is
+    // "not allowed by ACL" only in the app.
+    #[test]
+    fn every_command_the_page_calls_is_granted() {
+        let declared = quoted_after(BUILD_RS, ".commands(&[", "])");
+        let handler = &MAIN_RS[MAIN_RS.find("generate_handler![").unwrap()..];
+        let handler = &handler[..handler.find(']').unwrap()];
+        let capability = capability();
+        let granted: Vec<&str> = capability["permissions"].as_array().unwrap().iter().filter_map(|p| p.as_str()).collect();
+        let mut called: Vec<&str> = Vec::new();
+        for opener in ["call('", "invoke('"] {
+            for piece in SHIM.split(opener).skip(1) {
+                called.push(&piece[..piece.find('\'').unwrap()]);
+            }
+        }
+        called.extend(["desktop_info", "desktop_log"]);
+        called.sort();
+        called.dedup();
+        assert!(called.len() > 20, "found only {called:?} in the shim");
+        for cmd in &called {
+            assert!(declared.contains(cmd), "{cmd} is not in build.rs");
+            assert!(handler.contains(&format!("{cmd},")), "{cmd} is not in generate_handler!");
+            let permission = format!("allow-{}", cmd.replace('_', "-"));
+            assert!(granted.contains(&permission.as_str()), "{permission} is not in capabilities/default.json");
+        }
+        for cmd in &declared {
+            let permission = format!("allow-{}", cmd.replace('_', "-"));
+            assert!(granted.contains(&permission.as_str()), "{permission} is not in capabilities/default.json");
+        }
+    }
+}
