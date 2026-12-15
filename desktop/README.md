@@ -84,6 +84,26 @@ python3 tools/dev-server.py &     # from the repo root: this checkout's page, ne
 cargo run -- --page http://127.0.0.1:8781/
 ```
 
+### A test catalog (a gist)
+
+```bash
+fpvos-companion --gist <id>             # the page on that gist's catalog (also <id>/<revision>)
+open 'fpvos-companion://gist/<id>'       # a link: the app asks first, then shows it
+```
+
+`--gist` and the link take a gist id (and a revision) only, never a page
+address (`src/gist.rs`). A link opened while the app runs, or a second start
+with `--gist`, goes to the open window (the single-instance plugin), which
+keeps the USB devices. The system knows the `fpvos-companion` scheme from:
+
+- **macOS:** the app's Info.plist, once the app has started from where it
+  stays. A copy run from a temporary folder (the page's Terminal one-liner)
+  is forgotten when the folder goes: keep the app in Applications for links.
+- **Windows:** setup.exe registers it; the zip's app registers itself (per
+  user) on every start.
+- **Linux:** the .deb's desktop entry; the AppImage registers itself (in
+  `~/.local/share/applications`) on every start.
+
 The page must carry `desktop-shim.js`: a page from before it gets no USB here.
 A checkout served locally has no `firmware/catalog.json` (Pages builds it), so
 choose an image file. Debug builds run `FPVOS_DESKTOP_EVAL` in the page four

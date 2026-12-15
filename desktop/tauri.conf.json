@@ -2,7 +2,7 @@
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "fpvOS Companion",
   "identifier": "io.github.gehee.fpvos-flasher",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "build": {
     "frontendDist": "shim"
   },
@@ -11,6 +11,13 @@
     "windows": [],
     "security": {
       "csp": null
+    }
+  },
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": ["fpvos-companion"]
+      }
     }
   },
   "bundle": {

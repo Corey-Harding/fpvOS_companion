@@ -18,12 +18,19 @@
 //!   fpvos-companion [--page URL]   the window, on the live page or URL (a
 //!                                /preview/ page, or a checkout served on
 //!                                localhost); also FPVOS_COMPANION_URL
+//!   fpvos-companion --gist ID[/REV]   the page on a gist's test catalog
+//!   fpvos-companion://gist/ID[/REV]   the same from a link, once asked
+//!                                (src/gist.rs); a second start hands its
+//!                                link or --gist to the app already open
 //!   fpvos-companion --usb-helper SOCK   (macOS, run as root by the app itself)
 
 #![cfg_attr(all(not(debug_assertions), target_os = "windows"), windows_subsystem = "windows")]
 
 mod driver;
 mod engine;
+mod gist;
+#[cfg(target_os = "macos")]
+mod handover;
 mod helper;
 mod net;
 mod policy;
@@ -35,7 +42,9 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::ipc::{Channel, InvokeResponseBody, Request};
-use tauri::{State, Url, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, State, Url, WebviewUrl, WebviewWindowBuilder};
+use tauri_plugin_deep_link::DeepLinkExt;
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
 const LIVE_PAGE: &str = "https://gehee.github.io/fpvOS_companion/";
 
@@ -340,15 +349,98 @@ fn page_url(args: &[String]) -> Url {
     }
 }
 
+/// The window to the front.
+fn focus(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+/// The window's page on a gist's test catalog (its ?gist=, the page's own way).
+fn show_gist(app: &AppHandle, page: &Url, g: &gist::GistRef) {
+    let Some(window) = app.get_webview_window("main") else { return };
+    // the page the window is on (a checkout on localhost stays one), else the start page
+    let base = window.url().ok().filter(is_flasher_page).filter(|u| matches!(u.scheme(), "https" | "http")).unwrap_or_else(|| page.clone());
+    let _ = window.navigate(gist::page_with(&base, g));
+    focus(app);
+}
+
+/// A fpvos-companion:// link the system handed over: any page can send one,
+/// so the catalog changes only once the user says so.
+fn open_link(app: &AppHandle, page: &Url, link: &str) {
+    let Some(g) = gist::parse_link(link) else {
+        eprintln!("link: not a test catalog link: {link}");
+        return;
+    };
+    let (app, page) = (app.clone(), page.clone());
+    let pinned = g.revision.as_deref().map(|r| format!(" at revision {r}")).unwrap_or_default();
+    app.clone()
+        .dialog()
+        .message(format!(
+            "Use test catalog {}{pinned}?\n\nIts images are not fpvOS releases: install them only if you know where the link came from.",
+            g.id
+        ))
+        .title("fpvOS Companion")
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom("Use it".into(), "Cancel".into()))
+        .show(move |yes| {
+            if yes {
+                show_gist(&app, &page, &g);
+            }
+        });
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     #[cfg(unix)]
     if let Some(i) = args.iter().position(|a| a == "--usb-helper") {
         std::process::exit(helper::run_helper(args.get(i + 1).map(String::as_str).unwrap_or("")));
     }
-    let page = page_url(&args);
+    let gist_arg = match gist::arg(&args) {
+        Some(Ok(g)) => Some(g),
+        Some(Err(e)) => {
+            eprintln!("{e}");
+            std::process::exit(2);
+        }
+        None => None,
+    };
+    let start = page_url(&args);
+    // --gist: the start page on that catalog (typed, so not asked about)
+    let page = gist_arg.as_ref().map_or_else(|| start.clone(), |g| gist::page_with(&start, g));
+    let page_for_links = start.clone();
+    // once: it embeds the app's Info.plist, which a second copy would define again
+    let context = tauri::generate_context!();
 
-    tauri::Builder::default()
+    // One app at a time: it owns the USB devices. A second start (a link, or
+    // --gist) goes to the app already open.
+    #[cfg(target_os = "macos")]
+    let listener = match handover::role() {
+        Ok(handover::Role::Second(stream)) => second_start(stream, gist_arg.as_ref(), context),
+        Ok(handover::Role::First(listener)) => Some(listener),
+        Err(e) => {
+            eprintln!("no handover socket ({e}): a second start will open its own window");
+            None
+        }
+    };
+    let builder = tauri::Builder::default();
+    // Windows and Linux: the plugin hands over a second start's arguments,
+    // where its link is too (to the deep-link handler below); --gist here.
+    #[cfg(not(target_os = "macos"))]
+    let builder = {
+        let page_for_second = start.clone();
+        builder.plugin(tauri_plugin_single_instance::init(move |app, argv, _cwd| {
+            if let Some(Ok(g)) = gist::arg(&argv) {
+                show_gist(app, &page_for_second, &g);
+            } else {
+                focus(app);
+            }
+        }))
+    };
+
+    builder
+        .plugin(tauri_plugin_deep_link::init())
+        .plugin(tauri_plugin_dialog::init())
         .manage(serial::Serial::default())
         .manage(Usb::default())
         .manage(net::Net::default())
@@ -403,6 +495,43 @@ fn main() {
                     false
                 })
                 .build()?;
+            // fpvos-companion:// links. Windows and Linux know the scheme from
+            // the installer (setup.exe, the .deb); the zip and the AppImage
+            // register it here, for this copy of the app, on every start.
+            #[cfg(any(windows, target_os = "linux"))]
+            if let Err(e) = app.deep_link().register_all() {
+                eprintln!("link scheme not registered: {e}");
+            }
+            // macOS: what later starts hand over (handover.rs)
+            #[cfg(target_os = "macos")]
+            if let Some(listener) = listener {
+                let (handle, page) = (app.handle().clone(), start.clone());
+                handover::listen(listener, move |kind, value| {
+                    let (handle, page, value) = (handle.clone(), page.clone(), value.to_string());
+                    let kind = kind.to_string();
+                    let _ = handle.clone().run_on_main_thread(move || match kind.as_str() {
+                        "link" => open_link(&handle, &page, &value),
+                        "gist" => match gist::parse_ref(&value) {
+                            Some(g) => show_gist(&handle, &page, &g),
+                            None => focus(&handle),
+                        },
+                        _ => focus(&handle),
+                    });
+                });
+            }
+            let handle = app.handle().clone();
+            app.deep_link().on_open_url(move |event| {
+                for url in event.urls() {
+                    open_link(&handle, &page_for_links, url.as_str());
+                }
+            });
+            // started by a link (macOS hands it over as an event; Windows and
+            // Linux as an argument, which get_current reads)
+            let first = app.deep_link().get_current().ok().flatten().and_then(|urls| urls.into_iter().next()).map(|u| u.to_string())
+                .or_else(|| gist::link_arg(&args).cloned());
+            if let Some(link) = first {
+                open_link(app.handle(), &start, &link);
+            }
             // Debug builds: FPVOS_DESKTOP_EVAL runs a script in the page once
             // it has loaded (a check, driven from a terminal).
             #[cfg(debug_assertions)]
@@ -415,6 +544,50 @@ fn main() {
             }
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("fpvOS Companion");
+        .build(context)
+        .expect("fpvOS Companion")
+        .run(|_app, _event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Exit = _event {
+                handover::remove();
+            }
+        });
+}
+
+/// macOS, a second start: its --gist at once; else the link macOS hands it
+/// once started (or, with none in a few seconds, only "show the window"),
+/// passed to the app already open. Then this start ends.
+#[cfg(target_os = "macos")]
+fn second_start(stream: std::os::unix::net::UnixStream, gist: Option<&gist::GistRef>, context: tauri::Context) -> ! {
+    if let Some(g) = gist {
+        handover::send(&stream, "gist", &g.text());
+        std::process::exit(0);
+    }
+    let stream = Arc::new(stream);
+    let (for_links, for_timeout) = (stream.clone(), stream.clone());
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        handover::send(&for_timeout, "focus", "");
+        std::process::exit(0);
+    });
+    tauri::Builder::default()
+        .plugin(tauri_plugin_deep_link::init())
+        .setup(move |app| {
+            let send = move |url: &str| {
+                handover::send(&for_links, "link", url);
+                std::process::exit(0);
+            };
+            if let Some(url) = app.deep_link().get_current().ok().flatten().and_then(|u| u.into_iter().next()) {
+                send(url.as_str());
+            }
+            app.deep_link().on_open_url(move |event| {
+                if let Some(url) = event.urls().first() {
+                    send(url.as_str());
+                }
+            });
+            Ok(())
+        })
+        .run(context)
+        .expect("fpvOS Companion (handing over)");
+    std::process::exit(0)
 }

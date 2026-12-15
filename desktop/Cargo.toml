@@ -1,6 +1,6 @@
 [package]
 name = "fpvos-companion-desktop"
-version = "1.1.0"
+version = "1.2.0"
 description = "fpvOS Companion as a desktop app: the Companion's own page, with native USB"
 license-file = "../LICENSE"
 edition = "2021"
@@ -37,6 +37,16 @@ smoltcp = { version = "0.14", default-features = false, features = ["std", "medi
 # curve25519 or ECDH key exchange, and a tester's stock AIO then failed the
 # handshake ("Unable to exchange encryption keys", 2026-12-01).
 ssh2 = { version = "0.9", features = ["vendored-openssl", "openssl-on-win32"] }
+# fpvos-companion://gist/<id> links (src/gist.rs): the scheme registered with
+# the system, a link to a running app handed to it (not a second app on the
+# same USB port), and the question before a link changes the catalog.
+tauri-plugin-deep-link = "2"
+tauri-plugin-dialog = "2"
 
 [profile.release]
 opt-level = 2
+
+# Windows and Linux: a second start's arguments (a link arrives as one) to the
+# app already open. macOS hands links over itself (src/handover.rs).
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
