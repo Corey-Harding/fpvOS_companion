@@ -21,7 +21,7 @@ import { SIDES, SPOTS, FIELDS, DEFAULTS, spotKey, choicesFor, readHudConfig, wri
 import { vrxStockRestore, unitStockRoot, VRX_STOCK_ROOTS } from './stages/vrx-stock-restore.js';
 import { browserPrepareSupport, recoveryAppDownload, recoveryAppUrl } from './prepare-support.js';
 import { desktopApp, recipeFor, stepsOf, runRecipe } from './desktop-recipe.js';
-import { chosenGist, parseGistRef, readGist, refText, remember, testWarning, verifyDownload } from './gist-catalog.js';
+import { chosenGist, readGist, refText, remember, testWarning, verifyDownload } from './gist-catalog.js';
 
 const isOurs = (port) => !!profileForUsb(port.getInfo());
 const hex4 = (n) => (n ?? 0).toString(16).padStart(4, '0');
@@ -62,6 +62,7 @@ const state = {
   hud: null,         // the HUD layout editor: { session, loading, saving, device, draft, error, said, built }
   toFlasher: false,
   configTab: null,   // Configuration's open tab ('hud' or 'unit'); null: the first the unit has
+  stockError: null,   // the unit refused the switch to stock, or it failed: said on its row, in Configuration
   modeError: null,   // the unit refused a device mode switch: said on its row, in Configuration  // Connect from Configuration: a stock unit's install goes to the Flasher
 };
 
@@ -290,7 +291,7 @@ function watchLink(link) {
 
 function disconnected() {
   state.link = state.session = state.info = state.profile = state.stranded = null;
-  state.modeError = null;
+  state.modeError = state.stockError = null;
   state.unlockOverride = null;
   setUnitStatus('idle', 'Not connected');
   log('device disconnected');
@@ -493,6 +494,8 @@ async function stockThroughLoader() {
     log(`fpvOS's USB loader request: ${e.message}`, asked ? 'info' : 'warn');
   }
   await disconnect();
+  // the loader's steps are the Flasher's (asked from Configuration's Unit tab)
+  if (view() !== 'flasher') location.hash = '#flasher';
   await showRecipeUi({ profile, unit: null, ui: profile.meta.preparation.ui });
   await recipeStep(step, { askedLoader: asked });
 }
@@ -898,7 +901,7 @@ async function loadGistCatalog({ ref, remembered, given }) {
 const storage = () => { try { return window.localStorage; } catch { return null; } };
 
 function useGist(ref, { keep }) {
-  if (state.busy) { $('gist-status').textContent = 'Wait for the install to finish.'; return; }
+  if (state.busy) { log('the test catalog changes once the install is done', 'warn'); return; }
   const url = new URL(location.href);
   if (ref) url.searchParams.set('gist', refText(ref)); else url.searchParams.delete('gist');
   history.replaceState(history.state, '', url);
@@ -910,22 +913,16 @@ function useGist(ref, { keep }) {
 function renderGist() {
   const g = state.gist, banner = $('gist-banner');
   banner.hidden = !g;
-  $('gist-current').hidden = !g;
   if (!g) return;
   const info = g.info;
-  const name = info ? `${info.owner ? `${info.owner}/` : ''}${info.id}` : g.ref ? refText(g.ref) : '';
-  $('gist-banner-text').textContent = g.loading ? `Reading the test catalog from gist ${name}…`
+  const name = info ? info.id : g.ref ? refText(g.ref) : '';
+  $('gist-banner-text').textContent = g.loading ? `Reading test catalog ${name}…`
     : g.error ? `Test catalog: ${g.error}`
-    : `Test catalog from gist ${name}${info.description ? ` (“${info.description}”)` : ''}, `
+    : `Using test catalog ${name}${info.description ? ` (“${info.description}”)` : ''}, `
       + `${info.pinned ? 'pinned at' : 'revision'} ${info.revision?.slice(0, 7) ?? '?'}${info.updated ? `, updated ${new Date(info.updated).toLocaleString()}` : ''}. `
       + `Its images are not fpvOS releases.${info.problems.length ? ' Some of its entries were left out (see the log).' : ''}`
       + `${g.remembered ? ' Remembered on this browser.' : ''}`;
   banner.dataset.state = g.loading ? 'loading' : g.error ? 'error' : 'ok';
-  const link = $('gist-link');
-  link.hidden = !info;
-  if (info) link.href = info.htmlUrl;
-  $('gist-copy').hidden = !info;
-  $('gist-current').textContent = g.ref ? `In use: gist ${refText(g.ref)}${g.remembered ? ', remembered on this browser' : ''}.` : '';
 }
 
 // The warning before a test image, for an install that does not stop at flash()'s own question.
@@ -936,19 +933,10 @@ async function askTest(entry, model) {
   return ok;
 }
 
+// A test catalog comes only from a ?gist= link (or one remembered on this
+// browser before): the page has no field for it. Its banner's button goes back.
 function initGist() {
-  const input = $('gist-input'), status = $('gist-status');
-  const use = () => {
-    const ref = parseGistRef(input.value);
-    status.textContent = ref ? '' : 'Give a gist id (like 0123456789abcdef0123) or a gist address.';
-    if (ref) useGist(ref, { keep: $('gist-remember').checked });
-  };
-  $('gist-use').onclick = use;
-  input.onkeydown = (e) => { if (e.key === 'Enter') use(); };
   $('gist-normal').onclick = () => useGist(null, { keep: false });
-  $('gist-copy').onclick = () => navigator.clipboard.writeText(location.href).then(() => log(`copied ${location.href}`)).catch(() => {});
-  const chosen = chosenGist(location.search, storage());
-  if (chosen?.ref) { input.value = refText(chosen.ref); $('gist-remember').checked = chosen.remembered; }
 }
 
 // The published images for a device, newest first: [{ release, key, ...image }],
@@ -1484,8 +1472,8 @@ function renderHud(show) {
 // What the Configuration page says of the connected unit when it has nothing
 // to set there, and the page itself: Connect, the unit, then its settings.
 function renderConfig({ deviceMode, onFpvos, goggle, about, updaterOnly, name }) {
-  // the unit's own settings: its clock and device mode (their rows, drawn by render)
-  const settings = !!state.link && !state.connecting && (!$('clock').hidden || !$('device-mode').hidden);
+  // the unit's own settings: its clock, device mode and way back to stock (their rows, drawn by render)
+  const settings = !!state.link && !state.connecting && (!$('clock').hidden || !$('device-mode').hidden || !$('stock-return').hidden);
   const linked = !!state.link;
   $('config-connect-box').hidden = linked;
   $('config-unit').hidden = !linked;
@@ -1624,6 +1612,12 @@ function renderHome() {
   const badge = !about || !latest || state.stranded ? null
     : !about.fpvos ? { kind: 'install', text: 'Install fpvOS' }
     : fpvosNewer(latest, info.sdk) ? { kind: 'update', text: `fpvOS ${latest} available` } : null;
+  // with a unit connected: Configuration for any unit on fpvOS (an air unit has
+  // its Unit tab), the Gallery for fpvOS receivers and goggles; a unit still on
+  // stock has only the Flasher
+  const known = connected && !!about;
+  $('go-configure').hidden = known && !about.fpvos;
+  $('go-gallery').hidden = known && !(state.profile.meta.ground && about.fpvos);
   $('home-unit-badge').hidden = !badge;
   if (badge) { $('home-unit-badge').textContent = badge.text; $('home-unit-badge').dataset.kind = badge.kind; }
 }
@@ -1665,6 +1659,7 @@ async function switchToStock() {
     + 'fpvOS stays installed but does not start again until you install it from this page.'
     + (STOCK_RETURN_MORE[which] ? ' ' + STOCK_RETURN_MORE[which] : ''), 'Switch to stock')) return;
   if (state.session !== session || state.busy) return;
+  state.stockError = null;
   try {
     const r = await state.profile.transport.protocol.deviceMode(session, 'stock');
     if (r.status !== 0) {
@@ -1672,7 +1667,7 @@ async function switchToStock() {
       // the Lite says when its other bank holds no stock (an fpvOS update wrote over it)
       const hint = /unsupported/.test(why) ? 'Its fpvOS is too old for this; install a newer fpvOS first.'
         : /no (intact )?stock firmware/.test(why) ? 'To go back to stock, ' + CADDX_AIR_UPDATE : '';
-      state.flashed = { ok: false, text: `The unit refused to switch to stock: ${why}. ${hint}`.trim() };
+      state.stockError = `The unit refused to switch to stock: ${why}. ${hint}`.trim();
       log(`stock refused: ${why}`, 'error');
       render();
       return;
@@ -1680,7 +1675,7 @@ async function switchToStock() {
     log(`the unit is switching to stock${r.detail ? ` (${r.detail})` : ''}`);
   } catch (e) {
     if (!(e instanceof LinkLostError)) {
-      state.flashed = { ok: false, text: `Switching to stock failed: ${e.message}` };
+      state.stockError = `Switching to stock failed: ${e.message}`;
       log(`stock: ${e.message}`, 'error');
       render();
       return;
@@ -1750,18 +1745,16 @@ function render() {
   const deviceMode = state.session && state.profile?.transport.protocol.deviceMode ? deviceModeOf(state.info) : null;
   // the switch, in Configuration, on firmware that keeps bridge mode, and
   // always for a unit already in it (then the only way back);
-  // installed fpvOS (normal mode): the way back to stock, under the Flasher's Tools;
+  // installed fpvOS (normal mode): the way back to stock, also in Configuration;
   // a unit whose fpvOS service has no device modes (the VRX) is always fpvOS
   const onFpvos = deviceMode === 'normal' || !!state.session && !!info && !!state.profile
     && !state.profile.transport.protocol.deviceMode && state.profile.meta.describe(info).fpvos;
   const stockReturn = onFpvos ? stockReturnOf(state.profile, info) : null;
   const clock = onFpvos && info?.name === 'fpvOS updater' && syncsClock(state.profile);
-  // Tools: the way back to stock (the clock and device mode are Configuration's)
-  $('tools').hidden = !stockReturn;
+  // the way back to stock, the clock and device mode are Configuration's (its Unit
+  // tab): the Flasher says where stock went
+  $('stock-moved').hidden = !stockReturn;
   $('bridge-note').hidden = deviceMode !== 'bridge';
-  // a unit this page only has Tools for (the VRX Pro): open them once
-  if (state.profile?.meta.installs === false && !$('tools').hidden && $('tools').dataset.unit !== state.profile.meta.id) $('tools').open = true;
-  $('tools').dataset.unit = $('tools').hidden ? '' : state.profile?.meta.id ?? '';
   for (const to of ['normal', 'bridge']) {
     $(`mode-${to}`).setAttribute('aria-checked', String(deviceMode === to));
     $(`mode-${to}`).disabled = state.busy || state.connecting || !deviceModeRequest(deviceMode, to) && deviceMode !== to;
@@ -1770,7 +1763,8 @@ function render() {
   $('device-mode-note').toggleAttribute('data-error', !!state.modeError);
   $('device-mode').hidden = !(deviceMode === 'bridge' || deviceMode === 'normal' && state.profile.meta.deviceModes?.(state.info));
   $('stock-return').hidden = !stockReturn;
-  $('stock-return-note').textContent = STOCK_RETURN_SHORT[stockReturn] ?? '';
+  $('stock-return-note').textContent = state.stockError ?? STOCK_RETURN_SHORT[stockReturn] ?? '';
+  $('stock-return-note').toggleAttribute('data-error', !!state.stockError);
   $('stock-switch').hidden = !STOCK_SWITCH.has(stockReturn);
   $('stock-recipe').hidden = !STOCK_SWITCH.has(stockReturn) || !state.profile?.meta.stockRecipe || !recipeFor(state.profile);
   $('stock-recipe').disabled = state.busy;
@@ -1896,6 +1890,13 @@ function render() {
   $('checks').replaceChildren(...shown.map((c) => {
     const li = el('li', c.text);
     li.dataset.level = c.level;
+    // a check whose way out is the unit's way back to stock: Configuration, on its Unit tab
+    if (c.action === 'stock') {
+      const a = el('a', 'Return to stock →');
+      a.href = '#configure'; a.className = 'check-action';
+      a.onclick = () => { state.configTab = 'unit'; };
+      li.append(' ', a);
+    }
     return li;
   }));
   $('checks').hidden = !shown.length;
@@ -2112,6 +2113,8 @@ function init() {
   $('mode-restart').onclick = () => switchDeviceMode('normal');
   $('stock-switch').onclick = () => switchToStock();
   $('stock-recipe').onclick = () => stockThroughLoader();
+  // the Flasher's pointer to the way back to stock: Configuration, on its Unit tab
+  $('stock-moved').querySelector('a').onclick = () => { state.configTab = 'unit'; };
   $('sync-time').onclick = syncTime;
   $('reselect').onclick = reselect;
   $('flash').onclick = go;

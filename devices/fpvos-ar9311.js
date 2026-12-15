@@ -27,6 +27,7 @@ export const FPVOS_AR9311 = defineDevice({
     // fpvOS and its recovery answer SSH here (root/root): fpvos-diag's report
     diagnostics: Object.freeze({ host: '192.168.3.1' }),
     id: 'fpvos-ar9311', name: 'Ascent VRX · fpvOS', models: ['Ascent VRX · fpvOS'],
+    ground: true,   // a receiver or goggles: Configuration and the Gallery are for it
     // fpvOS's serial port, and in bridge mode (fpvOS_usb) the AR8030's boot ROM,
     // then the running chip, the serial port kept with the updater on it
     usb: [{ usbVendorId: 0x1d6b, usbProductId: 0x0104 }, { usbVendorId: 0x4152, usbProductId: 0x8030 },

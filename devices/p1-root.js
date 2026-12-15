@@ -28,7 +28,7 @@ export function p1RootIssues(info, { developer = false } = {}) {
     return [{ level: 'warn', text: `This unit runs ${running}, which this page does not know to carry the root on flash (fpvOS 215bf29 or later). `
       + 'Installing anyway (?dev): a unit on older fpvOS refuses these bundles once it has restarted into its own recovery.' }];
   }
-  return [{ level: 'error', text: `This unit runs ${running}, from before the root moved to flash (fpvOS 215bf29) as far as this page knows: `
-    + 'its recovery refuses these bundles. Switch it back to stock (Tools, Switch to stock), then prepare it again from this page (Connect, then the two steps in the Device panel). '
-    + 'A developer running their own build from 215bf29 or later can open this page with ?dev to install anyway.' }];
+  // (its recovery refuses these bundles; a developer's own build from 215bf29 on installs with ?dev)
+  // (action: the page links to the way back to stock)
+  return [{ level: 'error', action: 'stock', text: 'This unit needs to be installed from its stock firmware: switch it back to stock in Configuration, then install fpvOS again.' }];
 }

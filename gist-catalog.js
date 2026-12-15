@@ -1,7 +1,8 @@
 // A test catalog from a public GitHub gist: firmware to try, or to hand to
 // testers, before any release or Pages deploy. The Flasher reads it in place
-// of firmware/catalog.json when the address says ?gist=<id or gist URL>, or
-// when the Test images field (remembered on this browser if asked) does.
+// of firmware/catalog.json when the address says ?gist=<id or gist URL> (a
+// choice remembered on this browser before is used too, until its banner's
+// button drops it).
 //
 // The gist holds catalog.json, in the Pages catalog's format
 // (tools/make-catalog.mjs, tools/make-gist-catalog.mjs), and usually the

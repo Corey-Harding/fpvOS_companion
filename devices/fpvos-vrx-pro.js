@@ -16,6 +16,7 @@ const nothing = () => false;
 export const FPVOS_VRX_PRO = defineDevice({
   meta: {
     id: 'fpvos-vrx-pro', name: 'Ascent VRX Pro · fpvOS', models: ['Caddx Ascent VRX Pro · fpvOS'],
+    ground: true,   // a receiver or goggles: Configuration and the Gallery are for it
     // fpvOS's serial port, and in bridge mode (fpvOS_usb) the AR8030's boot ROM,
     // then the running chip, the serial port kept with the updater on it
     usb: [{ usbVendorId: 0x1d77, usbProductId: 0xa4a2 }, { usbVendorId: 0x4152, usbProductId: 0x8030 },

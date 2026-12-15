@@ -470,6 +470,13 @@ async function p1OnFpvos() {
   await connectedPage('?device=p1&p1Version=development');
   let info = await js(rows);
   if (info.Firmware !== 'fpvOS' || 'CPU temperature' in info) fail.push(`older P1 updater rows: ${JSON.stringify(info)}`);
+  // its fpvOS is too old to take these bundles: the check links to the way back to stock
+  await chooseFile(p1Fwu);
+  await until("document.querySelector('#checks a.check-action')", 10000, 'stock link in the checks');
+  if (!await js("/needs to be installed from its stock firmware/.test(document.querySelector('#checks').textContent) && document.querySelector('#flash').disabled")) fail.push(`old P1 check: ${await js("document.querySelector('#checks').textContent")}`);
+  await shot('p1-old-stock-link');
+  await js("document.querySelector('#checks a.check-action').click()");
+  await until("document.body.dataset.view === 'configure' && !document.querySelector('#unit-settings').hidden && !document.querySelector('#stock-return').hidden", 5000, 'the stock link opens Configuration, Unit');
   const hash = 'ab'.repeat(32);
   await connectedPage(`?device=p1&p1Version=2026.10.beta4-23-g1234567&p1Temp=53&installed=${hash}`);
   info = await js(rows);
@@ -506,7 +513,7 @@ async function deviceModes() {
   console.log('--- Device modes: bridge and back, update mode, refusal, stock');
   const fail = [];
   const q = '?airFpvos=2026.10.beta5&modeLag=3';
-  // firmware before persistent bridge mode: no switch (Tools has only the way back to stock)
+  // firmware before persistent bridge mode: no switch (the Unit tab has only the way back to stock)
   await connectedPage('?airFpvos=2026.10.beta4-44-g4372d89-dirty');
   if (!await js("document.querySelector('#device-mode').hidden")) fail.push('device mode switch shown on beta4-44');
   const flip = async (to, text) => {
@@ -535,7 +542,7 @@ async function deviceModes() {
   if (String(await js('window.__fake.rebootPayloads')) !== 'bridge,normal') fail.push(`mode requests: ${await js('window.__fake.rebootPayloads')}`);
   // found in update mode: one button out, no confirmation
   await connectedPage(`${q}&airMode=clean`);
-  if (!await js("!document.querySelector('#update-mode').hidden && document.querySelector('#tools').hidden && document.querySelector('#unit-settings').hidden && !!document.querySelector('#config-restart')")) fail.push('update mode notice');
+  if (!await js("!document.querySelector('#update-mode').hidden && document.querySelector('#stock-moved').hidden && document.querySelector('#unit-settings').hidden && !!document.querySelector('#config-restart')")) fail.push('update mode notice');
   await shot('device-mode-update');
   await js("document.querySelector('#mode-restart').click()");
   await until("document.querySelector('#start-note').textContent.includes('restarting normally')", 5000, 'restart');
@@ -549,7 +556,7 @@ async function deviceModes() {
   if (!await js("/refused bridge mode/.test(document.querySelector('#device-mode-note').textContent) && !document.querySelector('#device').hidden")) fail.push('refusal');
   // stock's updater has no modes
   await connectedPage();
-  if (!await js("document.querySelector('#tools').hidden && document.querySelector('#update-mode').hidden && document.querySelector('#unit-settings').hidden")) fail.push('device modes shown for stock');
+  if (!await js("document.querySelector('#stock-moved').hidden && document.querySelector('#update-mode').hidden && document.querySelector('#unit-settings').hidden")) fail.push('device modes shown for stock');
   return fail;
 }
 
@@ -560,10 +567,10 @@ async function vrxProTools() {
   const fail = [];
   await connectedPage('?device=vrxpro');
   const s = await js(`({ name: document.querySelector('#device-name').firstChild.textContent, firmware: !document.querySelector('#firmware').hidden,
-    note: !document.querySelector('#installs-elsewhere').hidden, open: document.querySelector('#tools').open,
+    note: !document.querySelector('#installs-elsewhere').hidden, moved: !document.querySelector('#stock-moved').hidden,
     clock: !document.querySelector('#clock').hidden, modes: !document.querySelector('#device-mode').hidden,
     stock: document.querySelector('#stock-return-note').textContent, switch: !document.querySelector('#stock-switch').hidden })`);
-  if (s.name !== 'Caddx Ascent VRX Pro' || s.firmware || !s.note || !s.open || !s.clock || !s.modes || s.switch
+  if (s.name !== 'Caddx Ascent VRX Pro' || s.firmware || !s.note || !s.moved || !s.clock || !s.modes || s.switch
     || !/SD card/.test(s.stock)) fail.push(`VRX Pro: ${JSON.stringify(s)}`);
   await shot('vrx-pro-tools');
   await js("document.querySelector('#sync-time').click()");
@@ -612,6 +619,16 @@ async function configuration() {
   const strip = await js("({ name: document.querySelector('#home-unit-name').textContent, connect: document.querySelector('#home-connect').hidden })");
   if (!/^Caddx Ascent VRX · fpvOS/.test(strip.name) || !strip.connect) fail.push(`home: unit strip ${JSON.stringify(strip)}`);
   await shot('companion-home');
+  const cards = () => js("['go-configure', 'go-flasher', 'go-gallery'].filter((id) => document.getElementById(id).checkVisibility()).join()");
+  if (await cards() !== 'go-configure,go-flasher,go-gallery') fail.push(`home, fpvOS receiver: cards ${await cards()}`);
+  // an air unit on fpvOS: Configuration (its Unit tab) and the Flasher; a unit on stock: only the Flasher
+  for (const [query, want] of [['?airFpvos=2026.11.beta1', 'go-configure,go-flasher'], ['?device=air', 'go-flasher'], ['?device=vrx', 'go-flasher']]) {
+    await cdp('Page.navigate', { url: `${base}${query}#home` });
+    await until("document.readyState === 'complete' && document.body.dataset.view === 'home' && !document.querySelector('#header-unit').hidden", 10000, `home, ${query}`);
+    if (await cards() !== want) fail.push(`home, ${query}: cards ${await cards()}`);
+  }
+  await cdp('Page.navigate', { url: `${base}?device=fpvos#home` });
+  await until("document.readyState === 'complete' && document.body.dataset.view === 'home' && !document.querySelector('#header-unit').hidden", 10000, 'home, connected again');
   // the supported devices, from the home page, also with a unit connected
   await js("document.querySelector('.home-links a[href=\"#supported\"]').click()");
   await until("document.body.dataset.view === 'flasher' && !document.querySelector('#start').hidden && document.querySelector('#connect').hidden", 3000, 'supported devices');
@@ -904,14 +921,14 @@ async function exportView() {
 }
 
 
-// The way back to stock under Tools: the Lite's bank switch on fpvOS from
+// The way back to stock, in Configuration's Unit tab (the Flasher points there): the Lite's bank switch on fpvOS from
 // 2026.11.beta1 (refused when an fpvOS update wrote over the stock bank, with
 // Caddx's update as the way instead), the reflash note on older fpvOS, the
 // restoration note on the standard VRX, nothing on stock.
 async function stockReturn() {
   console.log('--- Back to stock: the Lite bank switch, its refusal, older fpvOS, the VRX');
   const fail = [];
-  const card = () => js(`({ shown: !document.querySelector('#tools').hidden && !document.querySelector('#stock-return').hidden,
+  const card = () => js(`({ shown: !document.querySelector('#stock-moved').hidden && !document.querySelector('#stock-return').hidden,
     note: document.querySelector('#stock-return-note').textContent, button: !document.querySelector('#stock-switch').hidden,
     modes: !document.querySelector('#device-mode').hidden })`);
   await connectedPage('?airFpvos=2026.10.beta4-113-g304b4c7');
@@ -919,7 +936,8 @@ async function stockReturn() {
   if (!c.shown || c.button || !/^Not available: flash a stock image instead$/.test(c.note)) fail.push(`older fpvOS stock card: ${JSON.stringify(c)}`);
   const q = '?airFpvos=2026.11.beta1%2Bg304b4c79';
   await connectedPage(q);
-  await js("document.querySelector('#tools').open = true");
+  await js("document.querySelector('#stock-moved a').click()");
+  await until("document.body.dataset.view === 'configure' && !document.querySelector('#unit-settings').hidden", 5000, 'stock in Configuration, Unit');
   c = await card();
   if (!c.shown || !c.button || !c.modes || !/^Kept on the other bank/.test(c.note)) fail.push(`Lite stock card: ${JSON.stringify(c)}`);
   await shot('stock-return-lite');
@@ -935,20 +953,22 @@ async function stockReturn() {
   await shot('stock-return-switched');
   // an fpvOS update wrote over the stock bank: refused, Caddx's update instead
   await connectedPage(`${q}&airOtherBank=fpvos`);
-  await js("document.querySelector('#tools').open = true");
+  await js("document.querySelector('#stock-moved a').click()");
+  await until("document.body.dataset.view === 'configure' && !document.querySelector('#unit-settings').hidden", 5000, 'stock in Configuration, Unit');
   await press();
-  await until("!document.querySelector('#result').hidden", 5000, 'stock refusal');
-  if (!await js("document.querySelector('#result').dataset.ok === 'false' && /the other bank holds fpvOS/.test(document.querySelector('#result').textContent) && /Caddx's Ascent air unit update/.test(document.querySelector('#result').textContent) && !document.querySelector('#device').hidden")) fail.push('stock refusal');
+  await until("document.querySelector('#stock-return-note').hasAttribute('data-error')", 5000, 'stock refusal');
+  if (!await js("document.querySelector('#stock-return-note').hasAttribute('data-error') && /the other bank holds fpvOS/.test(document.querySelector('#stock-return-note').textContent) && /Caddx's Ascent air unit update/.test(document.querySelector('#stock-return-note').textContent) && !document.querySelector('#unit-settings').hidden")) fail.push(`stock refusal: ${await js("document.querySelector('#stock-return-note').textContent")}`);
   await shot('stock-return-refused');
   // the standard VRX on fpvOS: no switch, how to restore
   await connectedPage('?device=fpvos');
   c = await card();
   if (!c.shown || c.button || !c.modes || !/^Not available: flash a stock image instead$/.test(c.note)) fail.push(`VRX stock card: ${JSON.stringify(c)}`);
-  await js("document.querySelector('#tools').open = true");
+  await js("document.querySelector('#stock-moved a').click()");
+  await until("document.body.dataset.view === 'configure' && !document.querySelector('#unit-settings').hidden", 5000, 'stock in Configuration, Unit');
   await shot('stock-return-vrx');
   // stock: nothing
   await connectedPage();
-  if (!await js("document.querySelector('#tools').hidden")) fail.push('stock card shown on stock firmware');
+  if (!await js("document.querySelector('#stock-moved').hidden && document.querySelector('#stock-return').hidden")) fail.push('stock card shown on stock firmware');
   return fail;
 }
 

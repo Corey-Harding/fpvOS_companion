@@ -106,7 +106,7 @@ test('a P1 on fpvOS from before the root moved to flash is stopped before anythi
       const old = { ...unit, sdk };
       const plan = evaluateSelection({ info: old, profile, image });
       assert.equal(plan.canFlash, false);
-      assert.match(plan.issues.find((i) => i.level === 'error').text, /215bf29.*Switch to stock/);
+      assert.match(plan.issues.find((i) => i.level === 'error').text, /^This unit needs to be installed from its stock firmware: switch it back to stock in Configuration/);
       const dev = evaluateSelection({ info: old, profile, image, developer: true });
       assert.equal(dev.canFlash, true);
       assert.ok(dev.issues.some((i) => i.level === 'warn' && /215bf29/.test(i.text)));
@@ -115,7 +115,7 @@ test('a P1 on fpvOS from before the root moved to flash is stopped before anythi
   // the unit's own recovery, after the clean restart, is what installs: an old one stops the flash there
   const old = { sdk: '2026.11.beta1+g255c30bf' };
   let session = fakeSession(air, { unitInfo: p1Info, cleanInfo: old });
-  await assert.rejects(flashFirmware(session, FPVOS_P1_AIR, air, { info: p1Info }), /215bf29/);
+  await assert.rejects(flashFirmware(session, FPVOS_P1_AIR, air, { info: p1Info }), /needs to be installed from its stock firmware/);
   assert.equal(session.calls.filter((c) => c === CMD.FILE_START).length, 0);
   session = fakeSession(air, { unitInfo: p1Info, cleanInfo: old });
   await assert.rejects(flashFirmware(session, FPVOS_P1_AIR, air, { info: { ...p1Info, ...old } }), /validated image/);

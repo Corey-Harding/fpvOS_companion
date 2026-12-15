@@ -79,6 +79,7 @@ export const FPVOS_P1_GND = defineDevice({
     // fpvOS and its recovery answer SSH here (root/root): fpvos-diag's report
     diagnostics: Object.freeze({ host: '192.168.3.1' }),
     id: 'fpvos-p1-gnd', name: 'BETAFPV P1 ground unit · fpvOS',
+    ground: true,   // a receiver or goggles: Configuration and the Gallery are for it
     models: ['BETAFPV VR04 HD FPV Goggles · Stock', 'BETAFPV VR04 HD Pro FPV Goggles · Stock', 'BETAFPV P1 HD VRX (Standard) · Stock', 'BETAFPV P1 HD VRX (Nano) · Stock',
       'BETAFPV VR04 HD FPV Goggles · fpvOS', 'BETAFPV VR04 HD Pro FPV Goggles · fpvOS', 'BETAFPV P1 HD VRX (Standard) · fpvOS', 'BETAFPV P1 HD VRX (Nano) · fpvOS'],
     // fpvOS's serial port, and in bridge mode (fpvOS_usb) the AR8030's boot ROM,

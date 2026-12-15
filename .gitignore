@@ -12,3 +12,6 @@ firmware/
 
 # Test builds offered by a page served from the build computer (a folder or a link)
 test-firmware
+
+# The desktop app for a page served from localhost (prepare-support.js), not committed
+recovery-app/

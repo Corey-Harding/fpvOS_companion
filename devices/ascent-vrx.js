@@ -158,6 +158,7 @@ export const vrxUpdateMatches = (current, before, phase) => matchesVrx(current) 
 export const ASCENT_VRX = defineDevice({
   meta: {
     id: 'ascent-vrx', name: 'Ascent VRX · Stock', models: ['Ascent VRX · Stock'],
+    ground: true,   // a receiver or goggles: Configuration and the Gallery are for it
     usb: [{ usbVendorId: 0x1d75, usbProductId: 0x0101 }],
     describe: (info) => ({ model: 'Caddx Ascent VRX', fpvos: false, firmware: stockFirmware(info) }),
     // In update mode from an earlier attempt: its factory identity is hidden

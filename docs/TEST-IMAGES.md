@@ -9,15 +9,14 @@ build, or to hand it to testers, with no deploy.
 - **A link:** `https://gehee.github.io/fpvOS_companion/?gist=<id>#flasher`. The value may also be
   a gist address (`https://gist.github.com/<owner>/<id>`), or `<id>/<revision>` to pin the
   version of the gist that was tested.
-- **The page:** the Flasher's **Test images** box takes an id or an address. It puts `?gist=` in
-  the address, so the link can be copied. Ticking **Remember on this browser** keeps the choice in
-  this browser's storage. While a choice is remembered, the banner says so.
-- **The desktop app** shows the same page, so it works the same way: use the Test images box, or
+- **The desktop app** shows the same page, so a link works the same way:
   `--page 'https://gehee.github.io/fpvOS_companion/?gist=<id>'`.
 
+The page has no field for a gist and no link to it: a test catalog is used only from a link.
+
 While a test catalog is in use, a **Test images** banner sits at the top of the Flasher. It names
-the gist, its owner and its revision, and offers **Use the published catalog** to go back. That
-button also forgets a remembered choice. In the firmware list, each release is marked
+the catalog's id and revision (not its owner, and with no link to the gist), and offers **Use the published catalog** to go back. That
+button also forgets a choice an earlier version of the page remembered. In the firmware list, each release is marked
 **test image**.
 
 ## What a gist holds

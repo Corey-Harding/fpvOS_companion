@@ -224,6 +224,7 @@
     border-left: 3px solid var(--data);
     background: color-mix(in srgb, var(--data) 8%, transparent);
   }
+  .checks .check-action { white-space: nowrap; font-weight: 600; color: inherit; }
   .checks li[data-level="warn"] { border-color: var(--warn); background: color-mix(in srgb, var(--warn) 10%, transparent); color: color-mix(in srgb, var(--warn) 70%, var(--text)); }
   .checks li[data-level="error"] { border-color: var(--error); background: color-mix(in srgb, var(--error) 12%, transparent); color: color-mix(in srgb, var(--error) 70%, var(--text)); }
 
@@ -245,11 +246,6 @@
   #gist-banner strong { display: block; color: var(--warn); letter-spacing: 0.08em; text-transform: uppercase; font-size: 12.5px; }
   #gist-banner .actions { margin-top: 6px; display: flex; gap: 14px; flex-wrap: wrap; }
   #gist-banner .actions button { margin: 0; }
-  #test-images .row { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
-  #test-images input[type=text] { flex: 1; min-width: 260px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px;
-    background: var(--ground); color: var(--text); font: inherit; font-size: 14px; }
-  #test-images input[type=text]:focus { outline: none; border-color: var(--accent); }
-  #test-images label { display: inline-flex; gap: 8px; margin-top: 8px; color: var(--quiet); }
   /* the install flow: the landing steps aside, the unit's card takes the page */
   #start[data-flow] .landing { display: none; }
   #start[data-flow] > details > summary { display: none; }
@@ -354,6 +350,7 @@
   .function { display: grid; grid-template-rows: auto auto 1fr auto; gap: 8px; padding: 18px 18px 16px; border-radius: 12px;
     background: var(--panel); border: 1px solid var(--line); color: var(--text); text-decoration: none;
     transition: border-color 0.15s, transform 0.15s; }
+  .function[hidden] { display: none; }
   .function:hover { border-color: color-mix(in srgb, var(--accent) 60%, transparent); transform: translateY(-1px); }
   .function svg { width: 30px; height: 30px; fill: none; stroke: var(--data); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
   .function-name { font-size: 14px; font-weight: 600; letter-spacing: 0.18em; text-transform: uppercase; }
@@ -616,7 +613,8 @@
     </nav>
   </section>
 
-  <!-- Configuration: the connected goggle's settings, read from it and sent back. -->
+  <!-- Configuration: the connected unit's settings, read from it and sent back:
+       goggles and receivers have the HUD layout, every fpvOS unit its Unit tab. -->
   <div id="configure" data-view="configure" hidden>
     <a class="view-back" href="#">← fpvOS Companion</a>
     <section class="panel" id="config-start">
@@ -638,8 +636,8 @@
         <div id="config-why" class="notice" hidden></div>
       </div>
     </section>
-    <!-- The unit's own settings: its clock, and the radio's device mode. One row
-         per setting: what it is and where it stands, then its action. -->
+    <!-- The unit's own settings: its clock, the radio's device mode, the way back
+         to stock. One row per setting: what it is and where it stands, then its action. -->
     <!-- The unit's settings, a tab per group; more groups become more tabs. -->
     <nav class="config-tabs" id="config-tabs" role="tablist" aria-label="Settings" hidden>
       <button role="tab" id="tab-hud" data-tab="hud" aria-controls="hud-layout">HUD layout</button>
@@ -661,6 +659,14 @@
           <button id="mode-normal" role="radio">Normal</button>
           <button id="mode-bridge" role="radio">Bridge</button>
         </div>
+      </div>
+      <!-- Back to the unit's stock firmware: a bank switch where stock is kept
+           (the Lite, P1 Air, SteadyDigital), else how stock comes back. -->
+      <div class="tool" id="stock-return" hidden>
+        <svg class="tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14l-4-4 4-4"/><path d="M5 10h11a4 4 0 1 1 0 8h-1"/></svg>
+        <div><span class="tool-name">Stock firmware</span><p id="stock-return-note"></p></div>
+        <button id="stock-switch" class="solid">Switch to stock</button>
+        <button id="stock-recipe" hidden>Through the USB loader</button>
       </div>
     </section>
     <!-- The Canopy HUD's layout: what each spot shows, or nothing (hud-config.js). -->
@@ -702,9 +708,7 @@
   <div id="gist-banner" class="notice" role="status" hidden>
     <strong>Test images</strong>
     <span id="gist-banner-text"></span>
-    <div class="actions"><a id="gist-link" target="_blank" rel="noopener" hidden>Open the gist ↗</a>
-      <button id="gist-copy" class="link" hidden>Copy a link to share</button>
-      <button id="gist-normal" class="link">Use the published catalog</button></div>
+    <div class="actions"><button id="gist-normal" class="link">Use the published catalog</button></div>
   </div>
   <!-- Nothing connected: one button, and help for when the device is not found. -->
   <section class="panel" id="start">
@@ -837,7 +841,7 @@
     <p id="installs-elsewhere" class="note" hidden>The VRX Pro installs fpvOS from an SD card: write
       <a class="vrxpro-card" href="https://github.com/gehee/fpvOS/releases/download/2026.11.beta1/fpvos-ascent-vrxpro-2026.11.beta1.img.xz">its microSD image ↗</a>
       to a card, as the <a href="https://github.com/gehee/fpvOS/blob/main/docs/INSTALL.md" target="_blank" rel="noopener">install guide</a> says.
-      Its clock and device mode are in <a href="#configure">Configuration</a>.</p>
+      Its clock, device mode and the way back to stock are in <a href="#configure">Configuration</a>.</p>
     <!-- In bridge mode the radio is another device's: nothing to install, and
          the way back is Configuration's device mode. -->
     <p id="bridge-note" class="notice" hidden>It is in bridge mode: its radio is on USB for another device, and
@@ -899,31 +903,9 @@
       <summary>Device details</summary>
       <dl id="unit-info" hidden></dl>
     </details>
-    <!-- Closed until wanted (open by itself for a unit in bridge mode): fpvOS's
-         device modes, normal, or the unit's AR8030 on USB for another device. -->
-    <details id="tools" hidden>
-      <summary>Tools</summary>
-      <!-- One row per tool: what it is and where it stands, then its action. -->
-      <!-- Back to the unit's stock firmware: a bank switch where stock is kept
-           (P1 Air, SteadyDigital), else how to flash Caddx's update. -->
-      <div class="tool" id="stock-return" hidden>
-        <svg class="tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14l-4-4 4-4"/><path d="M5 10h11a4 4 0 1 1 0 8h-1"/></svg>
-        <div><span class="tool-name">Stock firmware</span><p id="stock-return-note"></p></div>
-        <button id="stock-switch" class="solid">Switch to stock</button>
-        <button id="stock-recipe" hidden>Through the USB loader</button>
-      </div>
-    </details>
+    <!-- Back to stock is Configuration's (its Unit tab): said here, with the way there -->
+    <p id="stock-moved" class="note" hidden>Back to stock firmware: in <a href="#configure">Configuration</a>, under Unit.</p>
   </section>
-  <details id="test-images" class="panel quiet">
-    <summary>Test images</summary>
-    <p class="note">Install images from a public GitHub gist instead of the published releases: a gist holding a
-      catalog.json (made by tools/make-gist-catalog.mjs) and the images it lists. A link with ?gist=&lt;id&gt; does the same.</p>
-    <div class="row"><input id="gist-input" type="text" placeholder="Gist id or address" spellcheck="false" autocomplete="off">
-      <button id="gist-use">Use</button></div>
-    <label><input id="gist-remember" type="checkbox"> Remember on this browser</label>
-    <p id="gist-current" class="note" hidden></p>
-    <p id="gist-status" class="note" role="alert"></p>
-  </details>
   </div>
 
   <!-- Everything else, out of the way. -->

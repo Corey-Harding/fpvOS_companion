@@ -119,8 +119,8 @@ try {
   await open(`?gist=${ID}`);
   await until("document.querySelector('#gist-banner').dataset.state === 'ok'", 5000, 'gist banner');
   const banner = await text('#gist-banner-text');
-  if (!banner.includes(`tester/${ID}`) || !banner.includes('revision 0123456') || !/not fpvOS releases/.test(banner) || !/Some of its entries were left out/.test(banner)) fail.push(`banner: ${banner}`);
-  await check("!document.querySelector('#gist-link').hidden && document.querySelector('#gist-link').href.endsWith('/tester/f00dfeedc0ffee123456')", 'link to the gist');
+  if (!banner.startsWith(`Using test catalog ${ID}`) || banner.includes('tester') || !banner.includes('revision 0123456') || !/not fpvOS releases/.test(banner) || !/Some of its entries were left out/.test(banner)) fail.push(`banner: ${banner}`);
+  await check("!document.querySelector('#gist-link') && !document.querySelector('#gist-copy') && !/gist\\.github\\.com/.test(document.querySelector('#gist-banner').innerHTML)", 'no link to the gist, nothing to share');
   const listed = await options();
   if (listed !== 'fpvOS gist-good · test image|fpvOS gist-bad-sha · test image|fpvOS gist-bad-md5 · test image|fpvOS gist-wrong-board · test image') fail.push(`release list: ${listed}`);
   if (asked.some((u) => u.startsWith(RAW) && !u.endsWith('catalog.json'))) fail.push('an image was downloaded before Install');
@@ -177,14 +177,9 @@ try {
   await until("document.querySelector('#gist-banner').hidden && [...document.querySelectorAll('#release option')].some((o) => o.textContent === 'fpvOS test-new · latest')", 5000, 'published catalog');
   await check("!new URLSearchParams(location.search).has('gist')", 'the address still names the gist');
 
-  console.log('--- the Test images field, remembered on this browser');
-  await js(`document.querySelector('#test-images').open = true; document.querySelector('#gist-input').value = 'nonsense'; document.querySelector('#gist-use').click()`);
-  await check("/Give a gist id/.test(document.querySelector('#gist-status').textContent) && document.querySelector('#gist-banner').hidden", 'a wrong id refused');
-  await js(`document.querySelector('#gist-input').value = 'https://gist.github.com/tester/${ID}'; document.querySelector('#gist-remember').checked = true; document.querySelector('#gist-use').click()`);
-  await until("document.querySelector('#gist-banner').dataset.state === 'ok'", 5000, 'gist from the field');
-  await check(`new URLSearchParams(location.search).get('gist') === '${ID}' && localStorage.getItem('fpvos-test-gist') === '${ID}'`, 'address and storage after the field');
-  await check("/Remembered on this browser/.test(document.querySelector('#gist-banner-text').textContent) && /remembered on this browser/.test(document.querySelector('#gist-current').textContent)", 'remembered from the field, not said');
-  await shot('gist-field');
+  console.log('--- no Test images field; a gist remembered on this browser before');
+  await check("!document.querySelector('#test-images') && !document.querySelector('#gist-input')", 'no Test images field');
+  await js(`localStorage.setItem('fpvos-test-gist', '${ID}')`);
   await open('');   // no ?gist=: the remembered one, and said so
   await until("document.querySelector('#gist-banner').dataset.state === 'ok'", 5000, 'remembered gist');
   await check("/Remembered on this browser/.test(document.querySelector('#gist-banner-text').textContent)", 'remembered, not said');
