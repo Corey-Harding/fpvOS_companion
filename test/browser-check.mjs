@@ -618,6 +618,7 @@ async function configuration() {
   if (await js("document.querySelector('.experimental').checkVisibility()")) fail.push('home: the Experimental note shows');
   const strip = await js("({ name: document.querySelector('#home-unit-name').textContent, connect: document.querySelector('#home-connect').hidden })");
   if (!/^Caddx Ascent VRX · fpvOS/.test(strip.name) || !strip.connect) fail.push(`home: unit strip ${JSON.stringify(strip)}`);
+  if (await js("document.querySelector('#home-disconnect').hidden")) fail.push('home: no Disconnect with a unit connected');
   await shot('companion-home');
   const cards = () => js("['go-configure', 'go-flasher', 'go-gallery'].filter((id) => document.getElementById(id).checkVisibility()).join()");
   if (await cards() !== 'go-configure,go-flasher,go-gallery') fail.push(`home, fpvOS receiver: cards ${await cards()}`);

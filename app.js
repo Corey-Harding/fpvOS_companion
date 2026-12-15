@@ -1598,6 +1598,8 @@ function renderHome() {
   const connected = !!state.link && !state.connecting;
   $('home-connect').hidden = !!state.link;
   $('home-connect').disabled = !('serial' in navigator) || state.busy || state.connecting;
+  $('home-disconnect').hidden = !state.link;
+  $('home-disconnect').disabled = state.busy || state.connecting;
   $('home-unit').dataset.kind = about ? 'ok' : 'idle';
   withTemp($('home-unit-name'), state.connecting ? 'Connecting…'
     : !connected ? 'No unit connected'
@@ -2085,6 +2087,7 @@ function init() {
   $('config-connect').onclick = connectHere;
   $('home-connect').onclick = connectHere;
   $('config-disconnect').onclick = disconnect;
+  $('home-disconnect').onclick = disconnect;
   $('config-tabs').onclick = (e) => { const b = e.target.closest('[role="tab"]'); if (b) { state.configTab = b.dataset.tab; render(); } };
   $('config-tabs').onkeydown = (e) => {
     if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
