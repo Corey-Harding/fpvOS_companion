@@ -1,0 +1,42 @@
+[package]
+name = "fpvos-companion-desktop"
+version = "1.1.0"
+description = "fpvOS Companion as a desktop app: the Companion's own page, with native USB"
+license-file = "../LICENSE"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "fpvos-companion"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Web Serial for a webview that has none (WKWebView, WebKitGTK): the page's
+# serial ports, natively.
+serialport = "4"
+# The stock Artosyn bootloader's HID gadget, as raw interrupt transfers: what
+# Linux hidraw does for WebHID and macOS/Windows WebHID cannot (see the page's
+# prepare-support.js). libusb built in, so nothing to install.
+rusb = { version = "0.9", features = ["vendored"] }
+# timeval, for libusb's event wait (pipelined writes)
+libc = "0.2"
+# The P1 AIO's USB network (src/engine): smoltcp is the userspace TCP/IP stack
+# over the RNDIS link the app drives itself with libusb (engine::rndis calls
+# rusb's vendored libusb directly), so no OS driver or network setup is
+# needed, trimmed to Ethernet + IPv4 + TCP.
+smoltcp = { version = "0.14", default-features = false, features = ["std", "medium-ethernet", "proto-ipv4", "socket-tcp"] }
+# SSH to the unit (engine::ssh): libssh2, synchronous, and lenient with stock's
+# 2019 dropbear (ssh-rsa host key: .cargo/config.toml). Its crypto is OpenSSL
+# built statically on every system: with Windows' CNG libssh2 has no
+# curve25519 or ECDH key exchange, and a tester's stock AIO then failed the
+# handshake ("Unable to exchange encryption keys", 2026-12-01).
+ssh2 = { version = "0.9", features = ["vendored-openssl", "openssl-on-win32"] }
+
+[profile.release]
+opt-level = 2

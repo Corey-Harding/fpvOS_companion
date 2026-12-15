@@ -1,0 +1,949 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#06202f">
+<title>fpvOS Companion</title>
+<!-- The fpvOS Companion desktop app's modules under this page (nothing in a browser). -->
+<script src="desktop-shim.js"></script>
+<meta name="description" content="Configure fpvOS goggles and flash fpvOS to FPV devices from the browser, over USB.">
+<style>
+  /* The fpvOS face: the goggle HUD's KESTREL theme and Chakra Petch, as on
+     the goggle's own web page (kestrel-gnd webstream.cpp). */
+  @font-face { font-family: Chakra; src: url(fonts/ChakraPetch-Medium.ttf) format("truetype"); font-weight: 500; font-display: swap; }
+  @font-face { font-family: Chakra; src: url(fonts/ChakraPetch-SemiBold.ttf) format("truetype"); font-weight: 600; font-display: swap; }
+
+  :root {
+    color-scheme: dark;
+    --ground: #06202f;
+    --text: #ffffff;
+    --data: #00e5ff;
+    --accent: #b3ff00;
+    --quiet: #8c9eb3;
+    --warn: #ffb021;
+    --ok: #4ade80;
+    --error: #ff5a52;
+    --panel: color-mix(in srgb, var(--quiet) 9%, var(--ground));
+    --line: color-mix(in srgb, var(--quiet) 24%, transparent);
+    --sunk: color-mix(in srgb, #000 28%, var(--ground));
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; }
+  body {
+    background: var(--ground);
+    color: var(--text);
+    font: 500 15px/1.5 Chakra, system-ui, -apple-system, "Segoe UI", sans-serif;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  header.top {
+    position: sticky; top: 0; z-index: 5;
+    padding: 10px 16px; padding-top: max(10px, env(safe-area-inset-top));
+    background: var(--ground);
+    border-bottom: 1px solid var(--line);
+  }
+  header.top .in { max-width: 728px; margin: 0 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
+  /* the app's name, at the size the home page's heading had: the page's title on every view */
+  .brand { font-weight: 600; font-size: 28px; line-height: 1.2; letter-spacing: 0.02em; white-space: nowrap; }
+  .brand b { color: var(--accent); font-weight: 600; }
+  .app { font-weight: 600; font-size: 13px; letter-spacing: 0.22em; color: var(--quiet); margin-top: 3px; }
+  /* a phone: the name, then the unit (the view says where it is itself) */
+  @media (max-width: 560px) { header.top .app { display: none; } }
+
+  main { max-width: 760px; margin: 0 auto; padding: 22px 16px calc(32px + env(safe-area-inset-bottom)); }
+  h1 { margin: 0 0 6px; font-size: 22px; font-weight: 600; }
+  .lead { margin: 0; color: var(--quiet); }
+  button.big { padding: 13px 34px; font-size: 15px; }
+  #start > button.big { display: block; margin: 30px auto 6px; padding: 13px 52px; }
+  #help { margin-top: 16px; }
+  .tips { margin: 10px 0 12px; padding-left: 20px; color: var(--quiet); display: grid; gap: 6px; }
+  .tips b, .note b { color: var(--text); font-weight: 600; }
+  #recipe-steps { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+  #recipe-steps button { margin: 0; }
+  #recipe-status, #recipe-release { text-align: center; }
+  #recovery-download { display: block; margin: 0 auto; }
+  #device-name { font-size: 20px; letter-spacing: 0.02em; text-transform: none; }
+  #device-firmware { color: var(--data); margin-top: 2px; }
+  #action { display: flex; flex-direction: column; align-items: center; gap: 10px; margin-top: 20px; text-align: center; }
+  #keep-plugged { margin: 10px 0 0; color: var(--warn); font-size: 13.5px; }
+  #progress #cancel { margin-top: 14px; }
+  #result-log { display: block; margin-top: 10px; }
+  #unit-more { margin-top: 16px; }
+  section.quiet { background: none; }
+  #developer h3 { margin: 18px 0 4px; font-size: 13px; font-weight: 600; letter-spacing: 0.16em; text-transform: uppercase; }
+  #developer { margin-bottom: 14px; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+  #developer h3 { margin-top: 0; }
+  .note { color: var(--quiet); margin: 4px 0 0; }
+  /* The supported devices: by brand, each brand's air units, then receivers,
+     then goggles; what fpvOS does on each, and whether that is verified. */
+  table.supported { width: 100%; margin: 14px 0 0; border-collapse: collapse; table-layout: fixed; }
+  table.supported caption, table.supported th { text-align: left; font-weight: 600; font-size: 12px; letter-spacing: 0.16em;
+    color: var(--quiet); text-transform: uppercase; }
+  table.supported caption { padding-bottom: 6px; }
+  /* not the page's other tables' look (borders, capitals, a third column hidden when narrow) */
+  table.supported th, table.supported td { border-bottom: 0; text-transform: none; letter-spacing: normal; }
+  table.supported td:nth-child(3) { display: table-cell; }
+  table.supported th { text-transform: uppercase; letter-spacing: 0.16em; font-size: 12px; }
+  table.supported tbody { border-top: 1px solid var(--line); }
+  table.supported th { vertical-align: top; padding: 10px 8px 0 0; }
+  table.supported td { padding: 7px 8px 7px 0; vertical-align: middle; font-size: 14px; }
+  table.supported .kind { color: var(--quiet); font-size: 13px; }
+  table.supported .spec { color: var(--data); font-family: var(--mono); font-size: 12px; padding-right: 0; }
+  .supported-note { margin: 16px 0 0; color: var(--quiet); font-size: 13px; }
+  .supported .mark, .supported-note .mark { color: var(--accent); margin-left: 2px; font-family: var(--mono); font-weight: 400; }
+  /* How far each device is proven, out of 4: the HUD's segmented track in
+     miniature, lit up to its level, with its word. */
+  .rating { --lit: var(--warn); display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; }
+  .rating i { width: 7px; height: 10px; border-radius: 1px; background: color-mix(in srgb, var(--quiet) 22%, transparent); }
+  .rating b { margin-left: 6px; font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--lit); }
+  .rating[data-level="2"] { --lit: var(--data); }
+  .rating[data-level="3"] { --lit: var(--ok); }
+  .rating[data-level="4"] { --lit: var(--accent); }
+  .rating[data-level="1"] i:nth-child(-n+1), .rating[data-level="2"] i:nth-child(-n+2),
+  .rating[data-level="3"] i:nth-child(-n+3), .rating[data-level="4"] i { background: var(--lit); }
+  /* in the table the blocks say it; the word comes up on hover or focus */
+  table.supported .rating { position: relative; outline-offset: 3px; }
+  table.supported .rating b { display: none; position: absolute; z-index: 2; left: 50%; bottom: calc(100% + 6px);
+    transform: translateX(-50%); margin: 0; padding: 3px 7px; border-radius: 4px;
+    background: var(--sunk); border: 1px solid color-mix(in srgb, var(--lit) 45%, transparent); }
+  table.supported .rating:hover b, table.supported .rating:focus-visible b { display: block; }
+  table.supported caption .caption-link { margin-left: 8px; color: var(--quiet); text-decoration: none; font-weight: 500; }
+  table.supported caption .caption-link:hover, table.supported caption .caption-link:focus-visible { color: var(--text); }
+  .rating-legend { display: grid; grid-template-columns: max-content 1fr; gap: 6px 12px; margin: 10px 0 4px;
+    color: var(--quiet); font-size: 12.5px; }
+  .rating-legend dt { margin: 0; }
+  .rating-legend dd { margin: 0; }
+  .rating-legend .rating { cursor: default; }
+
+  section.panel {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 16px 18px 18px;
+    margin-bottom: 14px;
+  }
+  .panel-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; min-height: 38px; }
+  .panel-head > div { flex: 1; min-width: 0; }
+  .panel-head h2 {
+    flex: 1; margin: 0;
+    font-size: 14px; font-weight: 600; letter-spacing: 0.18em; text-transform: uppercase;
+  }
+  .panel-head h2 .n { color: var(--accent); margin-right: 10px; }
+
+  button {
+    font: 600 13px Chakra, system-ui, sans-serif;
+    letter-spacing: 0.12em; text-transform: uppercase;
+    padding: 9px 16px; border-radius: 8px; cursor: pointer;
+    border: 1px solid color-mix(in srgb, var(--quiet) 55%, transparent);
+    background: none; color: var(--quiet);
+  }
+  button:hover:not(:disabled) { color: var(--text); border-color: var(--quiet); }
+  button.solid { background: var(--accent); border-color: var(--accent); color: var(--ground); }
+  button.solid:hover:not(:disabled) { color: var(--ground); filter: brightness(1.08); }
+  button:disabled { opacity: 0.35; cursor: not-allowed; }
+  /* P1 preparation steps: the next action is lit lemon green; a finished step is
+     greyed and ticked; a step not yet reached keeps the faint :disabled look. */
+  button.link { border: none; padding: 0; color: var(--accent); font-size: 12px; }
+  :focus-visible { outline: 2px solid var(--data); outline-offset: 2px; }
+
+  /* state words, as on the HUD */
+  #unit-status, #config-status {
+    display: flex; align-items: center; gap: 9px; margin-top: 6px;
+    font-weight: 600; font-size: 13px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--quiet);
+  }
+  #unit-status::before, #config-status::before { content: ""; width: 8px; height: 8px; border-radius: 2px; background: currentColor; flex: none; }
+  :is(#unit-status, #config-status)[data-kind="ok"] { color: var(--accent); }
+  :is(#unit-status, #config-status)[data-kind="connecting"] { color: var(--data); }
+  :is(#unit-status, #config-status)[data-kind="error"] {
+    color: var(--error); text-transform: none; letter-spacing: 0; font-weight: 500; font-size: 14px; align-items: baseline;
+  }
+
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: 5px 18px; margin: 14px 0 0; }
+  dt { color: var(--quiet); font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase; padding-top: 2px; }
+  dd { margin: 0; overflow-wrap: anywhere; }
+  dd.good { color: var(--accent); }
+
+  #choose { display: flex; align-items: center; gap: 10px 12px; flex-wrap: wrap; margin-top: 16px; }
+  #choose label { color: var(--quiet); font-size: 12px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; }
+  .picker { position: relative; flex: 1 1 220px; min-width: 0; }
+  #release-button {
+    position: relative; width: 100%; padding: 9px 44px 9px 12px; text-align: left;
+    font: 500 15px Chakra, system-ui, sans-serif; letter-spacing: 0; text-transform: none;
+    color: var(--text); background: var(--sunk); border: 1px solid var(--line); border-radius: 8px;
+    display: flex; align-items: center; gap: 10px; white-space: nowrap;
+  }
+  .picker .name { flex: 1 1 auto; min-width: 0; }
+  #release-button .name { overflow: hidden; text-overflow: ellipsis; }
+  /* tags that leave the name too little room go under it: never a name a letter per line */
+  #release-list .name { white-space: normal; overflow-wrap: break-word; flex: 1 1 12em; }
+  .picker .name small { display: block; margin-top: 2px; color: var(--quiet); font-size: 12px; }
+  #release-button:hover:not(:disabled) { border-color: var(--quiet); color: var(--text); }
+  #release-button::after {
+    content: ""; position: absolute; right: 18px; top: 50%; width: 7px; height: 7px;
+    border-right: 2px solid var(--quiet); border-bottom: 2px solid var(--quiet);
+    transform: translateY(-75%) rotate(45deg); transition: transform 0.15s;
+  }
+  #release-button[aria-expanded="true"]::after { transform: translateY(-25%) rotate(-135deg); }
+  #release-list {
+    position: absolute; z-index: 10; left: 0; right: 0; top: calc(100% + 6px);
+    margin: 0; padding: 6px; list-style: none; max-height: 280px; overflow: auto;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+    box-shadow: 0 12px 28px color-mix(in srgb, #000 45%, transparent);
+  }
+  #release-list li {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 9px 12px; border-radius: 6px; cursor: pointer;
+  }
+  #release-list li.active { background: color-mix(in srgb, var(--data) 12%, transparent); }
+  #release-list li[aria-selected="true"] { color: var(--accent); }
+  #release-list li[aria-selected="true"]::before { content: "✓"; width: 1em; flex: none; }
+  #release-list li:not([aria-selected="true"])::before { content: ""; width: 1em; flex: none; }
+  .tag {
+    flex: none; margin-left: auto; padding: 1px 7px; border: 1px solid var(--line); border-radius: 5px;
+    font-size: 11px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; color: var(--quiet);
+  }
+  .tag + .tag { margin-left: 0; }
+  #image-details { margin-top: 12px; }
+  #file-name { font-weight: 600; font-size: 16px; margin-top: 12px; overflow-wrap: anywhere; }
+  #file-status { margin-top: 6px; color: var(--data); font-size: 13px; letter-spacing: 0.08em; }
+  select { max-width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--sunk); color: var(--text); font: inherit; }
+  #profile-hint { margin-top: 8px; color: var(--quiet); font-size: 13px; }
+
+  table { width: 100%; border-collapse: collapse; margin-top: 16px; font-size: 14px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  th { color: var(--quiet); font-weight: 600; font-size: 11.5px; letter-spacing: 0.14em; text-transform: uppercase; }
+  td:first-child { text-transform: uppercase; letter-spacing: 0.08em; }
+  td.num { font-variant-numeric: tabular-nums; }
+
+  .checks { list-style: none; padding: 0; margin: 14px 0 0; display: grid; gap: 8px; }
+  .checks li {
+    padding: 9px 12px; border-radius: 8px;
+    border-left: 3px solid var(--data);
+    background: color-mix(in srgb, var(--data) 8%, transparent);
+  }
+  .checks li[data-level="warn"] { border-color: var(--warn); background: color-mix(in srgb, var(--warn) 10%, transparent); color: color-mix(in srgb, var(--warn) 70%, var(--text)); }
+  .checks li[data-level="error"] { border-color: var(--error); background: color-mix(in srgb, var(--error) 12%, transparent); color: color-mix(in srgb, var(--error) 70%, var(--text)); }
+
+  .flash-row { display: flex; align-items: center; gap: 12px; margin-top: 12px; flex-wrap: wrap; }
+  #unlock-options { margin-top: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
+  #unlock-options label { display: flex; align-items: center; gap: 8px; color: var(--accent); }
+  #unlock-hint { margin-top: 6px; color: var(--quiet); font-size: 13px; }
+  #flash { padding: 11px 28px; font-size: 14px; }
+  #hint { color: var(--quiet); }
+  .notice {
+    margin-top: 14px; padding: 10px 14px; border-radius: 8px;
+    border-left: 3px solid var(--data); background: color-mix(in srgb, var(--data) 9%, transparent);
+  }
+  .notice button { margin-left: 10px; }
+  #start-note { margin: 14px 0 6px; }
+  /* the install flow: the landing steps aside, the unit's card takes the page */
+  #start[data-flow] .landing { display: none; }
+  #start[data-flow] > details > summary { display: none; }
+  #start[data-flow] > details { border: 0; margin: 0; padding: 0; }
+  body[data-flow] #device { display: none; }
+  #flow { text-align: center; max-width: 520px; margin: 0 auto; padding: 8px 0 4px; }
+  #flow-exit { display: block; margin: 0 0 18px; text-align: left; }
+  #flow h1 { font-size: 24px; margin: 0 0 6px; }
+  #flow .lead { margin: 0 auto 22px; max-width: 440px; }
+  .checklist { list-style: none; margin: 0 0 24px; padding: 0; text-align: left; border: 1px solid var(--line, #2f4b5e); border-radius: 10px; }
+  .checklist li { display: grid; grid-template-columns: 28px 1fr; gap: 12px; padding: 14px 16px; border-top: 1px solid var(--line, #2f4b5e); }
+  .checklist li:first-child { border-top: 0; }
+  .checklist .mark { width: 20px; height: 20px; margin-top: 1px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--quiet) 50%, transparent);
+    box-sizing: border-box; display: grid; place-items: center; font-size: 12px; font-weight: 700; line-height: 1; }
+  .checklist .label { font-weight: 600; }
+  .checklist li[data-state="todo"] .label { color: var(--quiet); }
+  .checklist .detail { display: block; margin-top: 3px; color: var(--quiet); font-size: 13px; overflow-wrap: anywhere; }
+  .checklist .detail:empty { display: none; }
+  .checklist .track { margin-top: 10px; height: 10px; }
+  .checklist .pick { margin-top: 10px; }
+  .checklist li[data-state="active"] .mark { border-color: var(--data); border-top-color: transparent; animation: spin .9s linear infinite; }
+  .checklist li[data-state="done"] .mark { border-color: var(--accent); background: var(--accent); color: #06202f; }
+  .checklist li[data-state="done"] .mark::after { content: "✓"; }
+  .checklist li[data-state="failed"] .mark { border-color: var(--error); background: var(--error); color: #fff; }
+  .checklist li[data-state="failed"] .mark::after { content: "!"; }
+  .checklist li[data-state="failed"] .detail { color: var(--error); }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .flow-actions { display: flex; justify-content: center; gap: 12px; margin: 0 0 14px; }
+  .flow-actions button.big { margin: 0; min-width: 220px; }
+  #flow-result { margin: 0 0 18px; padding: 12px 14px; border-radius: 8px; text-align: left;
+    background: color-mix(in srgb, var(--accent) 12%, transparent); }
+  #flow-result strong { font-size: 17px; }
+  #flow-result[data-kind="done"] strong { color: var(--accent); }
+  #flow-result[data-kind="failed"] { background: color-mix(in srgb, var(--error) 14%, transparent); }
+  #flow-file-row { margin: 0 0 18px; }
+  #flow-note { max-width: 440px; margin: 0 auto 6px; }
+  .flow-links { margin: 6px 0 0; }
+  #start[data-flow] > details { text-align: left; }
+  #tools { margin-top: 16px; }
+  #tools[open] > summary { margin-bottom: 6px; }
+  .tool { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: 10px 14px;
+    padding: 14px 0; border-top: 1px solid var(--line); }
+  .tool[hidden] { display: none; }
+  .tool-name { font-size: 14.5px; color: var(--text); }
+  .tool-icon { width: 20px; height: 20px; fill: none; stroke: var(--quiet); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  .tool p { margin: 3px 0 0; color: var(--quiet); font-size: 13.5px; line-height: 1.45; }
+  .tool .solid { white-space: nowrap; }
+  /* The HUD layout editor: the canopy's two blades over a dark screen, each
+     spot as the goggle would draw it, and a picker per spot under it. */
+  #hud-editor { padding: 4px 0 16px; }
+  #hud-editor[hidden] { display: none; }
+  .hud-screen {
+    position: relative; aspect-ratio: 16 / 9; max-height: 360px; margin: 6px auto 14px; border-radius: 10px; overflow: hidden;
+    background: radial-gradient(ellipse at 50% 35%, #34404b 0%, #1a2128 60%, #0d1115 100%);
+    font-family: var(--mono); color: #eef3f6; container-type: inline-size; perspective: 90cqw;
+  }
+  .blade { position: absolute; bottom: 2.5%; width: 34%; padding: 1.4cqw 1.6cqw 1.2cqw; display: grid; gap: 0.5cqw;
+    background: linear-gradient(90deg, rgba(8, 12, 16, 0.66), rgba(8, 12, 16, 0.34) 60%, transparent);
+    border-top: 1px solid rgba(169, 180, 189, 0.7); border-bottom: 1px solid rgba(169, 180, 189, 0.7); }
+  .blade.left { left: 0; transform-origin: left center; transform: rotateY(16deg) rotate(-3.4deg); }
+  .blade.right { right: 0; transform-origin: right center; transform: rotateY(-16deg) rotate(3.4deg); text-align: right;
+    background: linear-gradient(270deg, rgba(8, 12, 16, 0.66), rgba(8, 12, 16, 0.34) 60%, transparent); }
+  .blade [data-spot] { cursor: pointer; border-radius: 3px; outline: 1px dashed transparent; outline-offset: 1px; min-height: 1.2cqw; }
+  .blade [data-spot]:hover, .blade [data-spot].focus { outline-color: var(--accent); }
+  .blade [data-spot].empty { outline-color: rgba(169, 180, 189, 0.25); }
+  .hud-head { display: flex; align-items: baseline; gap: 1cqw; white-space: nowrap; }
+  .right .hud-head { flex-direction: row-reverse; }
+  .hud-head .big { font-size: 4.2cqw; font-weight: 700; }
+  .hud-head .small { font-size: 1.9cqw; color: #c9d0d5; }
+  .hud-head .unit { font-size: 0.62em; opacity: 0.72; margin-left: 0.15em; }
+  .hud-head .dot { font-size: 1.9cqw; opacity: 0.42; }
+  .hud-track { display: flex; align-items: center; gap: 1cqw; font-size: 0.95cqw; letter-spacing: 0.06em; }
+  .right .hud-track { flex-direction: row-reverse; }
+  .hud-track .label { min-width: 4.2cqw; }
+  .hud-track .blocks { flex: 1; height: 0.9cqw; background: repeating-linear-gradient(90deg, currentColor 0 0.9cqw, transparent 0.9cqw 1.25cqw);
+    -webkit-mask-image: linear-gradient(90deg, #000 var(--lvl), rgba(0, 0, 0, 0.15) var(--lvl)); mask-image: linear-gradient(90deg, #000 var(--lvl), rgba(0, 0, 0, 0.15) var(--lvl)); }
+  .right .hud-track .blocks { transform: scaleX(-1); }
+  .hud-track.thin .blocks { height: 0.45cqw; }
+  .hud-track.data { color: var(--data); }
+  .hud-track.accent { color: var(--accent); }
+  .hud-row { font-size: 1.3cqw; white-space: nowrap; display: flex; gap: 0.8cqw; align-items: center; }
+  .right .hud-row { flex-direction: row-reverse; }
+  .hud-row svg { width: 1.7cqw; height: 1.3cqw; fill: none; stroke: currentColor; stroke-width: 2; }
+  .hud-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  @media (max-width: 640px) { .hud-columns { grid-template-columns: 1fr; } }
+  .hud-columns fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px 10px; margin: 0; }
+  .hud-columns legend { color: var(--quiet); font-size: 11.5px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; padding: 0 4px; }
+  .hud-columns label { display: grid; grid-template-columns: 7.5em minmax(0, 1fr); align-items: center; gap: 10px; margin-top: 8px; font-size: 13.5px; color: var(--quiet); }
+  .hud-columns select.changed { border-color: var(--accent); }
+  /* The Companion: a home page of functions, each a view of this page
+     (body[data-view], from the address's #). */
+  a.brand { color: inherit; text-decoration: none; }
+  .header-unit { margin-left: auto; min-width: 0; max-width: 100%; display: flex; align-items: center; gap: 8px; color: var(--accent);
+    font-size: 12px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .header-unit::before { content: ""; width: 7px; height: 7px; border-radius: 2px; background: currentColor; flex: none; }
+  .view-back { display: inline-block; margin: 0 0 14px; color: var(--accent); font-size: 12px; font-weight: 600;
+    letter-spacing: 0.12em; text-transform: uppercase; text-decoration: none; }
+  .view-back:hover { color: var(--text); }
+  #home { padding: 4px 0 8px; }
+  #home .lead { max-width: 560px; }
+  .functions { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; margin: 26px 0 10px; }
+  .function { display: grid; grid-template-rows: auto auto 1fr auto; gap: 8px; padding: 18px 18px 16px; border-radius: 12px;
+    background: var(--panel); border: 1px solid var(--line); color: var(--text); text-decoration: none;
+    transition: border-color 0.15s, transform 0.15s; }
+  .function:hover { border-color: color-mix(in srgb, var(--accent) 60%, transparent); transform: translateY(-1px); }
+  .function svg { width: 30px; height: 30px; fill: none; stroke: var(--data); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  .function-name { font-size: 14px; font-weight: 600; letter-spacing: 0.18em; text-transform: uppercase; }
+  .function p { margin: 0; color: var(--quiet); font-size: 14px; line-height: 1.45; }
+  .function-go { color: var(--accent); font-size: 12px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; }
+  .unit-strip { display: flex; align-items: center; gap: 12px; margin: 22px 0 0; padding: 12px 14px; border-radius: 10px;
+    background: var(--sunk); border: 1px solid var(--line); }
+  .unit-strip > svg { width: 24px; height: 24px; flex: none; fill: none; stroke: var(--quiet); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  .unit-strip[data-kind="ok"] > svg { stroke: var(--accent); }
+  .unit-strip-text { flex: 1; min-width: 0; }
+  #home-unit-name { font-weight: 600; overflow-wrap: anywhere; }
+  .unit-strip .note { margin: 1px 0 0; font-size: 13px; }
+  .strip-badge { flex: none; padding: 3px 10px; border-radius: 6px; font-size: 11.5px; font-weight: 600; letter-spacing: 0.1em;
+    text-transform: uppercase; text-decoration: none; color: var(--warn); border: 1px solid color-mix(in srgb, var(--warn) 50%, transparent);
+    background: color-mix(in srgb, var(--warn) 10%, transparent); white-space: nowrap; }
+  .strip-badge[data-kind="install"] { color: var(--data); border-color: color-mix(in srgb, var(--data) 50%, transparent);
+    background: color-mix(in srgb, var(--data) 10%, transparent); }
+  .strip-badge:hover { filter: brightness(1.15); }
+  #home-connect { flex: none; }
+  @media (max-width: 560px) { .unit-strip { flex-wrap: wrap; } .unit-strip-text { flex-basis: calc(100% - 40px); } }
+  .later-head { margin: 26px 0 10px; color: var(--quiet); font-size: 12px; font-weight: 600; letter-spacing: 0.16em; text-transform: uppercase; }
+  .later { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px; }
+  .later li { display: grid; grid-template-columns: 20px 1fr; gap: 2px 10px; align-items: center; padding: 11px 12px; border-radius: 10px;
+    border: 1px dashed var(--line); color: var(--quiet); }
+  .later svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  .later span { font-weight: 600; font-size: 14px; }
+  .later small { grid-column: 2; font-size: 12.5px; line-height: 1.35; color: color-mix(in srgb, var(--quiet) 80%, transparent); }
+  .home-links { display: flex; flex-wrap: wrap; gap: 8px 22px; margin-top: 26px; padding-top: 14px; border-top: 1px solid var(--line); }
+  .home-links a { color: var(--quiet); font-size: 13px; text-decoration: none; }
+  .home-links a:hover { color: var(--text); }
+  /* the unit's temperature, beside its name */
+  .temp { font-family: var(--mono); font-size: 0.82em; font-weight: 500; letter-spacing: 0; color: var(--data); white-space: nowrap; }
+  .temp::before { content: ""; display: inline-block; width: 0.42em; height: 0.85em; margin: 0 0.35em -0.05em 0.2em; border-radius: 2px;
+    border: 1.5px solid currentColor; box-sizing: border-box; background: linear-gradient(to top, currentColor 45%, transparent 45%); }
+  .temp[data-level="warm"] { color: var(--warn); }
+  .temp[data-level="hot"] { color: var(--error); }
+  .header-unit .temp { font-size: 1em; }
+  #unit-settings .panel-head { margin-bottom: 4px; }
+  #device-mode-note[data-error] { color: var(--error); }
+  #config-why button { margin-left: 10px; }
+  /* Configuration's groups, a tab each, under the unit card */
+  .config-tabs { display: flex; gap: 4px; margin: 4px 0 12px; border-bottom: 1px solid var(--line); }
+  .config-tabs[hidden] { display: none; }
+  .config-tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; margin-bottom: -1px; padding: 10px 16px;
+    font-size: 13px; letter-spacing: 0.16em; background: none; color: var(--quiet); }
+  .config-tabs button:hover { color: var(--text); }
+  .config-tabs button[aria-selected="true"] { color: var(--accent); border-bottom-color: var(--accent); }
+  /* Wide views: Configuration and Gallery use the screen; the others stay a column */
+  body[data-view="configure"] main, body[data-view="gallery"] main { max-width: 1280px; }
+  body[data-view="configure"] header.top .in, body[data-view="gallery"] header.top .in { max-width: 1248px; }
+  #configure .lead { max-width: 640px; }
+  /* the HUD editor, wide: each blade's pickers beside the preview */
+  @media (min-width: 1100px) {
+    #hud-editor:not([hidden]) { display: grid; grid-template-columns: 230px minmax(0, 1fr) 230px; gap: 16px; align-items: start; }
+    #hud-editor .hud-columns { display: contents; }
+    #hud-editor .hud-screen { grid-column: 2; grid-row: 1; max-height: none; margin: 8px 0 0; }
+    #hud-editor fieldset[data-side="left"] { grid-column: 1; grid-row: 1; }
+    #hud-editor fieldset[data-side="right"] { grid-column: 3; grid-row: 1; }
+    #hud-editor .hud-columns label { grid-template-columns: 1fr; gap: 4px; }
+    #hud-editor fieldset { min-width: 0; }
+    #hud-editor fieldset select { width: 100%; }
+    #hud-editor .flash-row { grid-column: 1 / -1; }
+  }
+  #configure h1 { margin-bottom: 6px; }
+  #config-connect { display: block; margin: 26px auto 6px; padding: 13px 52px; }
+  #config-unit { margin-top: 4px; }
+  #config-name { font-size: 20px; letter-spacing: 0.02em; text-transform: none; }
+  #config-firmware { color: var(--data); margin-top: 2px; }
+  #config-why { margin-top: 14px; }
+  #hud-layout .panel-head p { margin: 2px 0 0; color: var(--quiet); font-size: 13.5px; }
+  #hud-layout .panel-head h2 { flex: none; }
+  .segmented { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; padding: 3px; gap: 3px; background: var(--sunk); }
+  .segmented button { border: none; padding: 7px 18px; border-radius: 6px; }
+  .segmented button[aria-checked="true"] { background: var(--data); color: var(--ground); opacity: 1; }
+
+  /* the HUD's segmented track: cyan blocks while running, lime when done */
+  .track {
+    position: relative; height: 14px; margin-top: 18px;
+    background: repeating-linear-gradient(90deg, color-mix(in srgb, var(--quiet) 22%, transparent) 0 12px, transparent 12px 16px);
+  }
+  #bar, .track > .bar {
+    height: 100%; width: 0; transition: width 0.25s;
+    background: repeating-linear-gradient(90deg, var(--data) 0 12px, transparent 12px 16px);
+  }
+  .track[hidden] { display: none; }
+  #bar[data-state="done"] { background: repeating-linear-gradient(90deg, var(--accent) 0 12px, transparent 12px 16px); }
+  #bar[data-state="failed"] { background: repeating-linear-gradient(90deg, var(--error) 0 12px, transparent 12px 16px); }
+  #stage-text { margin-top: 10px; }
+  #stages {
+    list-style: none; padding: 0; margin: 10px 0 0; display: flex; gap: 6px 20px; flex-wrap: wrap;
+    color: var(--quiet); font-size: 12px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase;
+  }
+  #stages li::before { content: "·"; display: inline-block; width: 1.1em; }
+  #stages li[data-state="active"] { color: var(--accent); }
+  #stages li[data-state="active"]::before { content: "▸"; }
+  #stages li[data-state="done"] { color: var(--data); }
+  #stages li[data-state="done"]::before { content: "✓"; }
+  #result { margin-top: 14px; padding: 10px 12px; border-radius: 8px; border-left: 3px solid; }
+  #result[data-ok="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--accent); }
+  #result[data-ok="false"] { border-color: var(--error); background: color-mix(in srgb, var(--error) 12%, transparent); color: color-mix(in srgb, var(--error) 75%, var(--text)); }
+  #reselect { margin-top: 14px; }
+
+  details summary {
+    cursor: pointer; font-weight: 600; font-size: 13px; letter-spacing: 0.18em; text-transform: uppercase;
+    color: var(--quiet); padding: 2px 0;
+  }
+  details[open] summary { color: var(--text); }
+  details + details { margin-top: 10px; }
+  .log-tools { display: flex; gap: 18px; align-items: center; margin: 12px 0 10px; flex-wrap: wrap; color: var(--quiet); font-size: 13px; }
+  .log-tools label { display: flex; gap: 6px; align-items: center; letter-spacing: 0.1em; text-transform: uppercase; font-size: 12px; font-weight: 600; }
+  input[type="checkbox"] { accent-color: var(--accent); }
+  #log {
+    background: var(--sunk); border: 1px solid var(--line); border-radius: 8px;
+    padding: 10px 12px; height: 220px; overflow: auto;
+    font: 12.5px/1.5 var(--mono); color: color-mix(in srgb, var(--quiet) 45%, var(--text));
+    white-space: pre-wrap; overflow-wrap: anywhere;
+  }
+  .log-warn { color: var(--warn); }
+  .log-error { color: var(--error); }
+  .log-debug { color: color-mix(in srgb, var(--quiet) 75%, transparent); }
+
+  .experimental {
+    margin: 0 0 16px; padding: 10px 14px; border-radius: 8px;
+    border-left: 3px solid var(--warn); background: color-mix(in srgb, var(--warn) 10%, transparent);
+    color: color-mix(in srgb, var(--warn) 65%, var(--text));
+  }
+  .experimental strong {
+    margin-right: 8px; color: var(--warn);
+    font-weight: 600; font-size: 12.5px; letter-spacing: 0.16em; text-transform: uppercase;
+  }
+  .banner {
+    padding: 12px 14px; border-radius: 8px; margin-bottom: 16px;
+    border-left: 3px solid var(--error); background: color-mix(in srgb, var(--error) 12%, transparent);
+    color: color-mix(in srgb, var(--error) 70%, var(--text));
+  }
+  code { font-family: var(--mono); font-size: 0.88em; background: var(--sunk); padding: 1px 5px; border-radius: 4px; color: var(--text); }
+  /* A command to paste into a terminal, with its Copy button. */
+  .command { display: flex; align-items: flex-start; gap: 10px; margin: 4px 0 12px; padding: 12px 12px 12px 14px;
+    background: var(--sunk); border: 1px solid var(--line); border-radius: 8px; }
+  .command code { flex: 1; min-width: 0; padding: 0; background: none; font-size: 12.5px; line-height: 1.55;
+    white-space: pre-wrap; word-break: break-all; user-select: all; }
+  .command button { flex: none; padding: 7px 14px; }
+  /* Beside the Terminal command, the download is still a lime action, one size down. */
+  #recovery-download.quiet-alt { padding: 9px 16px; font-size: 13px; }
+
+  footer { margin-top: 22px; color: var(--quiet); font-size: 13px; text-align: center; }
+  main a { color: var(--accent); }
+  footer a { color: var(--accent); text-decoration: none; }
+  footer a:hover { text-decoration: underline; }
+
+  dialog {
+    border: 1px solid var(--line); border-radius: 12px; padding: 20px 22px;
+    background: var(--panel); color: var(--text); max-width: min(460px, calc(100vw - 32px));
+  }
+  dialog::backdrop { background: color-mix(in srgb, #000 55%, transparent); }
+  dialog h3 { margin: 0 0 8px; font-size: 18px; font-weight: 600; overflow-wrap: anywhere; }
+  dialog p { margin: 0; color: var(--quiet); }
+  .ask-buttons { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }
+  .unit-choice-options { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
+  .unit-choice-options button { text-align: left; }
+
+  /* /preview1/ only: a test page for builds nobody has run yet. */
+  .untested {
+    margin: 0 0 16px; padding: 18px 18px; border-radius: 10px; text-align: center;
+    border: 2px solid var(--error); background: color-mix(in srgb, var(--error) 18%, var(--ground));
+    color: var(--text);
+  }
+  .untested strong { display: block; color: var(--error); font-size: 30px; font-weight: 700; letter-spacing: 0.12em; line-height: 1.2; }
+  .untested span { display: block; margin-top: 6px; font-size: 17px; font-weight: 600; }
+
+  [hidden] { display: none !important; }
+
+  @media (max-width: 520px) {
+    .tool { grid-template-columns: 22px minmax(0, 1fr); }
+    .tool > :last-child { grid-column: 2; justify-self: start; }
+    section.panel { padding: 14px; }
+    dl { grid-template-columns: 1fr; gap: 0; }
+    dd { margin-bottom: 8px; }
+    th:nth-child(3), td:nth-child(3) { display: none; }
+    /* a phone has no Web Serial: brand, device and rating are enough */
+    table.supported { table-layout: auto; }
+    table.supported col { width: auto !important; }
+    table.supported td.kind, table.supported td.spec { display: none; }
+    .rating-legend { grid-template-columns: max-content 1fr; gap: 6px 10px; }
+    .rating-legend dd { margin-bottom: 0; }
+  }
+</style>
+<link rel="stylesheet" href="export/export.css">
+</head>
+<body>
+<header class="top"><div class="in">
+  <a class="brand" href="#" title="Home">fpv<b>OS</b> Companion</a>
+  <div class="app" id="app-name" hidden></div>
+  <span class="header-unit" id="header-unit" hidden></span>
+</div></header>
+
+<main>
+  <div id="untested" class="untested" role="alert" hidden>
+    <strong>UNTESTED</strong>
+    <span>Do not use. This page is for testing builds that have not been tried on hardware.</span>
+  </div>
+  <script>
+    // Only the /preview1/ page (pages.yml) shows it, so this commit can go live unchanged.
+    if (/\/preview1\//.test(location.pathname)) document.getElementById('untested').hidden = false;
+  </script>
+
+  <div id="unsupported" class="banner" hidden>
+    This browser cannot talk to USB serial devices. Use Chrome or Edge on a desktop computer,
+    and open this page over <code>https://</code> or <code>http://localhost</code>.
+  </div>
+
+  <!-- Home: the Companion's functions, one card each. A later one is one
+       more card and one more view. -->
+  <section id="home" data-view="home">
+    <p class="lead">Set up your fpvOS goggles and receivers, and install fpvOS on supported units, from this browser over USB; watch and export your recordings with the HUD.</p>
+    <!-- What is plugged in: the unit, what it runs, and a newer fpvOS for it -->
+    <div class="unit-strip" id="home-unit" data-kind="idle">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="18" height="10" rx="2"/><path d="M7 17v2M17 17v2M8 11h3M15 11h1"/></svg>
+      <div class="unit-strip-text">
+        <div id="home-unit-name">No unit connected</div>
+        <div id="home-unit-detail" class="note">Plug it into this computer with a USB cable, then press Connect.</div>
+      </div>
+      <a id="home-unit-badge" class="strip-badge" href="#flasher" hidden></a>
+      <button id="home-connect" class="solid">Connect</button>
+    </div>
+    <nav class="functions" aria-label="Functions">
+      <a class="function" href="#configure" id="go-configure">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>
+        <span class="function-name">Configuration</span>
+        <p>Change the settings of goggles running fpvOS: what each spot of the Canopy HUD shows, or hide it.</p>
+        <span class="function-go">Open →</span>
+      </a>
+      <a class="function" href="#flasher" id="go-flasher">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5"/><path d="M4 17v3h16v-3"/></svg>
+        <span class="function-name">Flasher</span>
+        <p>Install or update fpvOS on an air unit, receiver or goggles, or take a unit back to stock.</p>
+        <span class="function-go">Open →</span>
+      </a>
+      <a class="function" href="#gallery" id="go-gallery">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9.5v5l4-2.5z"/></svg>
+        <span class="function-name">Gallery</span>
+        <p>The recordings on your fpvOS receiver: watch them with their HUD, and export them with it drawn in.</p>
+        <span class="function-go">Open →</span>
+      </a>
+    </nav>
+    <!-- Room for later functions: each becomes a card above, and a view, once built -->
+    <h2 class="later-head">More tools · coming later</h2>
+    <ul class="later" aria-label="Coming later">
+      <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4M8 8l4-4 4 4"/><path d="M5 13v6h14v-6"/></svg>
+        <span>Backup and share</span><small>Settings and HUD presets, to a file</small></li>
+      <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2-5 4 10 2-5h6"/></svg>
+        <span>Diagnostics</span><small>The unit's logs, for a bug report</small></li>
+      <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V10"/><circle cx="12" cy="8" r="2"/><path d="M8.5 4.5a5 5 0 0 0 0 7M15.5 4.5a5 5 0 0 1 0 7"/></svg>
+        <span>Link and pairing</span><small>Channel, binding an air unit</small></li>
+    </ul>
+    <nav class="home-links" aria-label="More">
+      <a href="#supported">Supported devices</a>
+      <a href="https://github.com/gehee/fpvOS/releases" target="_blank" rel="noopener">Release notes ↗</a>
+      <a href="https://github.com/gehee/fpvOS/blob/main/docs/INSTALL.md" target="_blank" rel="noopener">Install guide ↗</a>
+    </nav>
+  </section>
+
+  <!-- Configuration: the connected goggle's settings, read from it and sent back. -->
+  <div id="configure" data-view="configure" hidden>
+    <a class="view-back" href="#">← fpvOS Companion</a>
+    <section class="panel" id="config-start">
+      <div id="config-connect-box">
+        <h1>Configuration</h1>
+        <p class="lead">Plug your goggles or receiver into this computer with a USB cable, then press Connect. It must run fpvOS: install it with the <a href="#flasher">Flasher</a> first.</p>
+        <div id="config-note" class="notice" hidden></div>
+        <button id="config-connect" class="solid big">Connect</button>
+      </div>
+      <div id="config-unit" hidden>
+        <div class="panel-head">
+          <div>
+            <h2 id="config-name"></h2>
+            <div id="config-firmware"></div>
+          </div>
+          <button id="config-disconnect">Disconnect</button>
+        </div>
+        <div id="config-status" data-kind="idle"><span>Not connected</span></div>
+        <div id="config-why" class="notice" hidden></div>
+      </div>
+    </section>
+    <!-- The unit's own settings: its clock, and the radio's device mode. One row
+         per setting: what it is and where it stands, then its action. -->
+    <!-- The unit's settings, a tab per group; more groups become more tabs. -->
+    <nav class="config-tabs" id="config-tabs" role="tablist" aria-label="Settings" hidden>
+      <button role="tab" id="tab-hud" data-tab="hud" aria-controls="hud-layout">HUD layout</button>
+      <button role="tab" id="tab-unit" data-tab="unit" aria-controls="unit-settings">Unit</button>
+    </nav>
+    <section class="panel" id="unit-settings" role="tabpanel" aria-labelledby="tab-unit" hidden>
+      <div class="panel-head"><h2>Unit</h2></div>
+      <!-- An fpvOS goggle's clock and time zone, from this computer (also sent
+           by itself after every install). -->
+      <div class="tool" id="clock" hidden>
+        <svg class="tool-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+        <div><span class="tool-name">Clock</span><p id="clock-note"></p></div>
+        <button id="sync-time" class="solid">Sync time</button>
+      </div>
+      <div class="tool" id="device-mode" hidden>
+        <svg class="tool-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="1.5"/><path d="M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8"/></svg>
+        <div><span class="tool-name" id="device-mode-label">Device mode</span><p id="device-mode-note"></p></div>
+        <div class="segmented" role="radiogroup" aria-labelledby="device-mode-label">
+          <button id="mode-normal" role="radio">Normal</button>
+          <button id="mode-bridge" role="radio">Bridge</button>
+        </div>
+      </div>
+    </section>
+    <!-- The Canopy HUD's layout: what each spot shows, or nothing (hud-config.js). -->
+    <section class="panel" id="hud-layout" role="tabpanel" aria-labelledby="tab-hud" hidden>
+      <div class="panel-head">
+        <div><h2>Canopy HUD layout</h2><p id="hud-note"></p></div>
+        <button id="hud-reload" class="link">Read again</button>
+      </div>
+      <div id="hud-editor" hidden>
+        <div class="hud-screen" id="hud-preview" aria-hidden="true">
+          <div class="blade left" data-side="left"></div>
+          <div class="blade right" data-side="right"></div>
+        </div>
+        <div class="hud-columns">
+          <fieldset data-side="left"><legend>Left blade</legend></fieldset>
+          <fieldset data-side="right"><legend>Right blade</legend></fieldset>
+        </div>
+        <div class="flash-row">
+          <button id="hud-save" class="solid">Save to goggle</button>
+          <button id="hud-revert" class="link">Undo changes</button>
+          <button id="hud-defaults" class="link">Default layout</button>
+          <span id="hud-status" class="note"></span>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Gallery: the receiver's recordings, exported with the HUD drawn in (export/export-view.js builds it). -->
+  <div id="gallery" data-view="gallery" hidden></div>
+
+  <!-- Flasher: Connect and the supported units, then the connected unit. -->
+  <div id="flasher" data-view="flasher" hidden>
+  <a class="view-back" href="#">← fpvOS Companion</a>
+  <!-- Flashing can leave a unit to recover by hand: said on the Flasher only. -->
+  <div class="experimental" role="note">
+    <strong>Experimental</strong>
+    Use at your own risk.
+  </div>
+  <!-- Nothing connected: one button, and help for when the device is not found. -->
+  <section class="panel" id="start">
+    <!-- Installing from stock: the flow takes the page (the device list and
+         Connect step aside) until the user leaves it. -->
+    <div id="flow" hidden>
+      <button id="flow-exit" class="link">← All devices</button>
+      <h1 id="flow-title"></h1>
+      <p id="flow-sub" class="lead"></p>
+      <!-- a stock unit's install: each step runs on its own; where the
+           browser needs a click to show a device, its row shows a button -->
+      <ol id="flow-list" class="checklist" hidden></ol>
+      <p id="flow-file-row" hidden><label>This page lists no fpvOS release for this unit. Its fpvOS file (.fwu):
+        <input type="file" id="flow-file" accept=".fwu"></label></p>
+      <div id="flow-result" role="status" aria-live="polite" hidden></div>
+      <div class="flow-actions" id="flow-actions" hidden>
+        <button id="flow-go" class="solid big">Install fpvOS</button>
+      </div>
+      <p id="flow-note" class="note"></p>
+      <p class="flow-links" id="flow-links" hidden><button id="flow-log" class="link">Copy the log for a bug report</button></p>
+    </div>
+    <h1 class="landing">Install fpvOS on your device</h1>
+    <p class="lead landing">Plug your device into this computer with a USB cable, then press Connect.</p>
+    <table class="supported landing" id="supported">
+      <caption>Supported<a id="ratings-link" class="caption-link" href="#ratings">· ratings ⓘ</a></caption>
+      <colgroup><col style="width: 84px"><col style="width: 190px"><col style="width: 66px"><col style="width: 56px"><col></colgroup>
+      <thead hidden><tr><th scope="col">Brand</th><th scope="col">Device</th><th scope="col">Type</th><th scope="col">Status</th><th scope="col">On fpvOS</th></tr></thead>
+      <tbody>
+        <tr><th scope="rowgroup" rowspan="4">Caddx</th><td>Ascent Lite+</td><td class="kind">air unit</td><td><span class="rating" data-level="4" aria-label="4 of 4, Proven" tabindex="0"><i></i><i></i><i></i><i></i><b>Proven</b></span></td><td class="spec">720p60/100 864p120/144 1080p60/100</td></tr>
+        <tr><td>Ascent Lite</td><td class="kind">air unit</td><td><span class="rating" data-level="4" aria-label="4 of 4, Proven" tabindex="0"><i></i><i></i><i></i><i></i><b>Proven</b></span></td><td class="spec">720p60/100 864p120 1080p60/100</td></tr>
+        <tr><td>Ascent VRX Pro<span class="mark" aria-hidden="true">*</span></td><td class="kind">receiver</td><td><span class="rating" data-level="4" aria-label="4 of 4, Proven" tabindex="0"><i></i><i></i><i></i><i></i><b>Proven</b></span></td><td class="spec">HDMI, up to 1080p120</td></tr>
+        <tr><td>Ascent VRX</td><td class="kind">receiver</td><td><span class="rating" data-level="2" aria-label="2 of 4, Boots" tabindex="0"><i></i><i></i><i></i><i></i><b>Boots</b></span></td><td class="spec">HDMI, up to 1080p60 or 720p120</td></tr>
+      </tbody>
+      <tbody>
+        <tr><th scope="rowgroup" rowspan="4">BETAFPV</th><td>P1 Air<span class="mark" aria-hidden="true">†</span></td><td class="kind">air unit</td><td><span class="rating" data-level="3" aria-label="3 of 4, Tested" tabindex="0"><i></i><i></i><i></i><i></i><b>Tested</b></span></td><td class="spec">720p90 1080p60</td></tr>
+        <tr><td>P1 AIO</td><td class="kind">air unit</td><td><span class="rating" data-level="1" aria-label="1 of 4, Experimental" tabindex="0"><i></i><i></i><i></i><i></i><b>Experimental</b></span></td><td class="spec">720p90 1080p60</td></tr>
+        <tr><td>P1 HD VRX / Nano</td><td class="kind">receiver</td><td><span class="rating" data-level="2" aria-label="2 of 4, Boots" tabindex="0"><i></i><i></i><i></i><i></i><b>Boots</b></span></td><td class="spec">HDMI, up to 1080p60</td></tr>
+        <tr><td>VR04 HD / HD Pro</td><td class="kind">goggles</td><td><span class="rating" data-level="2" aria-label="2 of 4, Boots" tabindex="0"><i></i><i></i><i></i><i></i><b>Boots</b></span></td><td class="spec">screen, up to 1080p60 or 720p60</td></tr>
+      </tbody>
+      <tbody>
+        <tr><th scope="rowgroup" rowspan="1">Skyzone</th><td>SteadyDigital</td><td class="kind">receiver</td><td><span class="rating" data-level="3" aria-label="3 of 4, Tested" tabindex="0"><i></i><i></i><i></i><i></i><b>Tested</b></span></td><td class="spec">HDMI, up to 1080p60</td></tr>
+      </tbody>
+    </table>
+    <p class="supported-note landing"><span class="mark" aria-hidden="true">*</span> The Ascent VRX Pro is not installed from this page: write
+      <a class="vrxpro-card" href="https://github.com/gehee/fpvOS/releases/download/2026.11.beta1/fpvos-ascent-vrxpro-2026.11.beta1.img.xz">its microSD image ↗</a> to a card instead.</p>
+    <p class="supported-note landing"><span class="mark" aria-hidden="true">†</span> Some older P1 Air units may have issues.</p>
+    <div id="start-note" class="notice landing" hidden></div>
+    <button id="connect" class="solid big landing">Connect</button>
+    <!-- macOS/Windows: the browser can't drive the stock bootloader, so hand off to the fpvOS Companion app (desktop/). -->
+    <details id="recovery-app" hidden>
+      <summary id="recovery-summary">Install with the fpvOS Companion app</summary>
+      <p><span id="recovery-why">Your browser can't drive the stock bootloader on <span id="recovery-os">this computer</span></span>, so the small
+        <strong>fpvOS Companion</strong> app does this one-time step: it opens this page with the USB access a browser lacks, and installs the fpvOS it offers.</p>
+      <div id="recovery-terminal" hidden>
+        <p>Open <b>Terminal</b> (Applications › Utilities), paste this command and press <b>Return</b>. It downloads
+          the app into a temporary folder and opens it. Nothing is installed.</p>
+        <div class="command">
+          <code id="recovery-command"></code>
+          <button id="recovery-copy" class="solid">Copy</button>
+        </div>
+      </div>
+      <p><button id="recovery-download" class="solid big">Download the app</button></p>
+      <ol class="tips">
+        <li>In the app, press <b>Connect</b>, choose your unit, then <b>Install</b>. <span id="recovery-os-note"></span></li>
+        <li>Wait until it says fpvOS is <b>installed</b> and the unit has restarted on it.</li>
+        <li>From then on, come back here and press <b>Connect</b> to update it, or for its Tools.</li>
+      </ol>
+      <p class="note" id="recovery-first-run"></p>
+      <p class="note">Keep the unit plugged in throughout. The app and its guide:
+        <a id="recovery-guide" href="https://github.com/gehee/fpvOS_companion/releases" target="_blank" rel="noopener">fpvOS Companion releases</a>
+        (the older <a href="https://github.com/gehee/fpvOS_flasher_companion/releases" target="_blank" rel="noopener">Flasher Companion</a>).</p>
+    </details>
+    <!-- The desktop app (desktop/): a profile's recipe, run by this page on the app's modules (desktop-recipe.js). -->
+    <details id="recipe" hidden>
+      <summary id="recipe-summary">Install fpvOS</summary>
+      <p id="recipe-intro"></p>
+      <p id="recipe-release"></p>
+      <p id="recipe-file-row" hidden><label>fpvOS file (.fwu): <input type="file" id="recipe-file" accept=".fwu"></label></p>
+      <p id="recipe-password-row" hidden><label><span id="recipe-password-label">Password</span>: <input type="password" id="recipe-password" autocomplete="off"></label></p>
+      <p id="recipe-steps"></p>
+      <details id="recipe-more-box"><summary>More</summary><ul id="recipe-more" class="tips"></ul></details>
+      <div class="track" id="recipe-progress" hidden><div class="bar"></div></div>
+      <p id="recipe-status" role="status" aria-live="polite"></p>
+      <p class="note">Keep the unit plugged in throughout. Checking writes nothing. Afterwards, press <b>Connect</b> to update it or for its Tools.</p>
+    </details>
+    <details id="help" class="landing">
+      <summary>My device isn't found</summary>
+      <ul class="tips">
+        <li>Close the vendor's PC tool and any serial terminal: only one program can use the device.</li>
+        <li>Plug the device straight into the computer, and unplug other USB devices such as a flight controller or an ESP32 board.</li>
+        <li><b>Linux:</b> your user needs access to <code>/dev/ttyACM*</code> (the <code>dialout</code> group), and ModemManager can hold a new port for a few seconds.</li>
+      </ul>
+    </details>
+    <details id="ratings" class="landing">
+      <summary>What the ratings mean</summary>
+      <dl class="rating-legend">
+        <dt><span class="rating" data-level="1" aria-label="1 of 4, Experimental"><i></i><i></i><i></i><i></i><b>Experimental</b></span></dt><dd>Not yet run on a unit, or install, update and return to stock not all checked on hardware.</dd>
+        <dt><span class="rating" data-level="2" aria-label="2 of 4, Boots"><i></i><i></i><i></i><i></i><b>Boots</b></span></dt><dd>Install, update and return to stock checked on hardware, with video. Known issues may be open.</dd>
+        <dt><span class="rating" data-level="3" aria-label="3 of 4, Tested"><i></i><i></i><i></i><i></i><b>Tested</b></span></dt><dd>As Boots, and no open issue affects video, display or install.</dd>
+        <dt><span class="rating" data-level="4" aria-label="4 of 4, Proven"><i></i><i></i><i></i><i></i><b>Proven</b></span></dt><dd>As Tested, on several units and across releases with no fix of its own.</dd>
+      </dl>
+    </details>
+    <script>
+      // The caption's "ratings" opens the key below Connect and brings it into view.
+      document.getElementById('ratings-link').addEventListener('click', e => {
+        e.preventDefault();
+        const key = document.getElementById('ratings');
+        key.open = true;
+        key.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      });
+    </script>
+  </section>
+
+  <!-- Connected: what it is, what it runs, and the one thing to do. -->
+  <section class="panel" id="device" hidden>
+    <div class="panel-head">
+      <div>
+        <h2 id="device-name"></h2>
+        <div id="device-firmware"></div>
+      </div>
+      <button id="disconnect">Disconnect</button>
+    </div>
+    <div id="unit-status" data-kind="idle"><span>Not connected</span></div>
+    <!-- A unit found in update mode (an interrupted install, say): one way out. -->
+    <div id="update-mode" class="notice" hidden>
+      This unit is in update mode: its radio and app are off.
+      <button id="mode-restart">Restart normally</button>
+    </div>
+    <!-- A unit this page does not install (the VRX Pro: an SD card). -->
+    <p id="installs-elsewhere" class="note" hidden>The VRX Pro installs fpvOS from an SD card: write
+      <a class="vrxpro-card" href="https://github.com/gehee/fpvOS/releases/download/2026.11.beta1/fpvos-ascent-vrxpro-2026.11.beta1.img.xz">its microSD image ↗</a>
+      to a card, as the <a href="https://github.com/gehee/fpvOS/blob/main/docs/INSTALL.md" target="_blank" rel="noopener">install guide</a> says.
+      Its clock and device mode are in <a href="#configure">Configuration</a>.</p>
+    <!-- In bridge mode the radio is another device's: nothing to install, and
+         the way back is Configuration's device mode. -->
+    <p id="bridge-note" class="notice" hidden>It is in bridge mode: its radio is on USB for another device, and
+      there is nothing to install until it is back in normal mode. <a href="#configure">Switch it back in Configuration</a></p>
+    <!-- What to flash: a published release (newest first) or a file of your own. -->
+    <div id="firmware">
+    <div id="choose">
+      <label id="release-label">Firmware</label>
+      <!-- drawn by the page; the hidden select below holds the choice -->
+      <div class="picker">
+        <button id="release-button" type="button" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="release-label release-button"></button>
+        <ul id="release-list" role="listbox" aria-labelledby="release-label" tabindex="-1" hidden></ul>
+      </div>
+      <select id="release" hidden></select>
+      <button id="choose-file">Choose a local file</button>
+      <input id="file" type="file" accept=".img,.fwu,.zip,.xz,.gz,.tgz,.txz,.tar" hidden>
+    </div>
+    <ul id="checks" class="checks" hidden></ul>
+    <div id="unlock-options" hidden>
+      <label><input id="unlock-before-flash" type="checkbox"><span id="unlock-label"></span></label>
+      <div id="unlock-hint"></div>
+    </div>
+    <details id="image-details" hidden>
+      <summary>Image details</summary>
+      <div id="profile-hint"></div>
+      <div id="file-info" hidden>
+        <div id="file-name"></div>
+        <div id="file-status" hidden></div>
+        <dl id="file-meta"></dl>
+        <table id="sections" hidden>
+          <thead><tr><th>Section</th><th>Size</th><th>Offset</th><th>Written</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </details>
+    <div id="action">
+      <button id="flash" class="solid big" disabled>Install</button>
+      <span id="hint"></span>
+    </div>
+    </div>
+    <div id="progress" hidden>
+      <div class="track"><div id="bar"></div></div>
+      <div id="stage-text"></div>
+      <ol id="stages">
+        <li id="stage-download" hidden>Download</li>
+        <li id="stage-unlock" hidden>Unlock VRX</li>
+        <li>Update mode</li>
+        <li>Send file</li>
+        <li>Write flash</li>
+        <li>Restart</li>
+      </ol>
+      <p id="keep-plugged">Keep the device plugged in and powered until this finishes.</p>
+      <button id="reselect" class="solid" hidden>Select the device again</button>
+      <button id="cancel" hidden>Cancel</button>
+    </div>
+    <div id="result" hidden></div>
+    <button id="result-log" class="link" hidden>Copy the log for a bug report</button>
+    <details id="unit-more">
+      <summary>Device details</summary>
+      <dl id="unit-info" hidden></dl>
+    </details>
+    <!-- Closed until wanted (open by itself for a unit in bridge mode): fpvOS's
+         device modes, normal, or the unit's AR8030 on USB for another device. -->
+    <details id="tools" hidden>
+      <summary>Tools</summary>
+      <!-- One row per tool: what it is and where it stands, then its action. -->
+      <!-- Back to the unit's stock firmware: a bank switch where stock is kept
+           (P1 Air, SteadyDigital), else how to flash Caddx's update. -->
+      <div class="tool" id="stock-return" hidden>
+        <svg class="tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14l-4-4 4-4"/><path d="M5 10h11a4 4 0 1 1 0 8h-1"/></svg>
+        <div><span class="tool-name">Stock firmware</span><p id="stock-return-note"></p></div>
+        <button id="stock-switch" class="solid">Switch to stock</button>
+        <button id="stock-recipe" hidden>Through the USB loader</button>
+      </div>
+    </details>
+  </section>
+  </div>
+
+  <!-- Everything else, out of the way. -->
+  <section class="panel quiet" id="quiet">
+    <div id="developer" hidden>
+      <h3>Developer</h3>
+      <p class="note">Ask the connected Ascent updater to enable USB network (RNDIS) mode. The standard VRX
+        already exposes networking alongside serial. An air unit leaves serial mode until it reboots.</p>
+      <button id="netmode" disabled>Switch to network mode</button>
+    </div>
+    <details id="log-panel">
+      <summary>Log</summary>
+      <div class="log-tools">
+        <label><input id="verbose" type="checkbox"> Details</label>
+        <button id="copy-log" class="link">Copy</button>
+        <button id="save-log" class="link">Save</button>
+      </div>
+      <div id="log" role="log"></div>
+    </details>
+  </section>
+
+  <footer>
+    <a href="https://github.com/gehee/fpvOS">fpvOS</a> · open firmware for FPV VRX and VTX
+    <!-- the deployed commit, filled in by tools/version-site.py -->
+    <span id="site-commit"></span>
+  </footer>
+</main>
+
+<dialog id="ask">
+  <form method="dialog">
+    <h3 id="ask-title"></h3>
+    <p id="ask-text"></p>
+    <div class="ask-buttons">
+      <button value="cancel" id="ask-cancel">Cancel</button>
+      <button value="ok" id="ask-ok" class="solid"></button>
+    </div>
+  </form>
+</dialog>
+<dialog id="unit-choice">
+  <form method="dialog">
+    <h3 id="unit-choice-title"></h3>
+    <p id="unit-choice-text"></p>
+    <div class="unit-choice-options" id="unit-choice-options"></div>
+    <div class="ask-buttons">
+      <button value="cancel">Cancel</button>
+    </div>
+  </form>
+</dialog>
+<script type="module" src="app.js"></script>
+<script type="module" src="export/export-view.js"></script>
+</body>
+</html>

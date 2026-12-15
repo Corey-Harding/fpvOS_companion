@@ -1,0 +1,420 @@
+//! fpvOS Companion, the desktop app: a window on the Companion's own page
+//! (https://gehee.github.io/fpvOS_webapp/), with native modules under it.
+//! The page owns every device's logic (desktop-shim.js and the per-target
+//! recipes are the site's, updated with each deploy); the app gives it a
+//! small, versioned set of USB building blocks, bounded by policy.rs:
+//!
+//!   serial  the computer's serial ports (Web Serial, in the shim)
+//!   usb     claim an interface, control/bulk/interrupt transfers, for the
+//!           devices policy::USB lists (WebHID for the bootloader, in the shim)
+//!   driver  Windows: WinUSB on such a device, once per PC
+//!   net     TCP to a unit over its USB network (RNDIS), the app's own stack
+//!   ssh     a command on a unit over `net`, with the app's named secrets;
+//!           2: or on fpvOS over the system's own network (policy::SYSTEM_SSH)
+//!
+//! The app injects only `FPVOS_DESKTOP` (desktop_info: version, modules) into
+//! the page; the page's shim builds its APIs on the commands below.
+//!
+//!   fpvos-companion [--page URL]   the window, on the live page or URL (a
+//!                                /preview/ page, or a checkout served on
+//!                                localhost); also FPVOS_COMPANION_URL
+//!   fpvos-companion --usb-helper SOCK   (macOS, run as root by the app itself)
+
+#![cfg_attr(all(not(debug_assertions), target_os = "windows"), windows_subsystem = "windows")]
+
+mod driver;
+mod engine;
+mod helper;
+mod net;
+mod policy;
+mod serial;
+mod usb;
+
+use serde_json::json;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use tauri::ipc::{Channel, InvokeResponseBody, Request};
+use tauri::{State, Url, WebviewUrl, WebviewWindowBuilder};
+
+const LIVE_PAGE: &str = "https://gehee.github.io/fpvOS_companion/";
+
+/// The module API's versions. A module's version goes up when the page can
+/// do something with it that an older app cannot; the page's recipes say
+/// which they need, and ask for a newer app when this one is older.
+const MODULES: &[(&str, u32)] = &[("serial", 1), ("usb", 1), ("driver", 1), ("net", 1), ("ssh", 2)];
+
+/// Pages the window may show, and that get the native commands (as in
+/// capabilities/default.json): the flasher's site, or this computer.
+fn is_flasher_page(url: &Url) -> bool {
+    match url.scheme() {
+        // the Companion's site (its live page and the previews under it)
+        "https" => url.host_str() == Some("gehee.github.io") && url.path().starts_with("/fpvOS_companion/"),
+        "http" => matches!(url.host_str(), Some("localhost" | "127.0.0.1")),
+        // the app's own fallback page, and about:blank
+        "tauri" | "about" | "data" | "blob" => true,
+        _ => url.host_str() == Some("tauri.localhost"),
+    }
+}
+
+fn open_in_browser(url: &str) -> Result<(), String> {
+    let u = Url::parse(url).map_err(|e| e.to_string())?;
+    if !matches!(u.scheme(), "https" | "http") {
+        return Err("only web links open".into());
+    }
+    #[cfg(target_os = "macos")]
+    let r = std::process::Command::new("open").arg(u.as_str()).spawn();
+    #[cfg(target_os = "windows")]
+    let r = std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", u.as_str()]).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let r = std::process::Command::new("xdg-open").arg(u.as_str()).spawn();
+    r.map(drop).map_err(|e| e.to_string())
+}
+
+/// The `usb` backend, started on first use (on macOS: the helper's prompt),
+/// and a lister of its own: listing needs no rights on any system, so the
+/// device chooser shows a bootloader without asking for an administrator.
+#[derive(Default)]
+struct Usb(Mutex<Option<Arc<helper::Backend>>>, std::sync::OnceLock<usb::Local>);
+
+impl Usb {
+    fn lister(&self) -> Result<&usb::Local, String> {
+        if let Some(l) = self.1.get() {
+            return Ok(l);
+        }
+        let l = usb::Local::new()?;
+        Ok(self.1.get_or_init(|| l))
+    }
+
+    fn backend(&self) -> Result<Arc<helper::Backend>, String> {
+        let mut b = self.0.lock().unwrap();
+        if b.is_none() {
+            *b = Some(Arc::new(helper::Backend::start()?));
+        }
+        Ok(b.clone().unwrap())
+    }
+}
+
+/// Bytes the page staged for a later command (ssh_exec's standard input).
+#[derive(Default)]
+struct Blobs(Mutex<HashMap<u32, Vec<u8>>>, AtomicU32);
+
+fn header<T: std::str::FromStr>(req: &Request<'_>, name: &str) -> Result<T, String> {
+    req.headers()
+        .get(name)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse().ok())
+        .ok_or_else(|| format!("missing {name}"))
+}
+
+fn raw_body<'a>(req: &'a Request<'_>) -> Result<&'a [u8], String> {
+    match req.body() {
+        tauri::ipc::InvokeBody::Raw(b) => Ok(b),
+        _ => Err("expected bytes".into()),
+    }
+}
+
+/// A batch body: each packet a 16-bit little-endian length, then its bytes.
+fn batch(body: &[u8]) -> Result<Vec<&[u8]>, String> {
+    let mut packets = Vec::new();
+    let mut rest = body;
+    while !rest.is_empty() {
+        if rest.len() < 2 {
+            return Err("truncated batch".into());
+        }
+        let n = u16::from_le_bytes([rest[0], rest[1]]) as usize;
+        packets.push(rest.get(2..2 + n).ok_or("truncated batch")?);
+        rest = &rest[2 + n..];
+    }
+    Ok(packets)
+}
+
+fn bytes_or_json(ch: &Channel, e: Result<Vec<u8>, serde_json::Value>) {
+    let _ = match e {
+        Ok(b) => ch.send(InvokeResponseBody::Raw(b)),
+        Err(v) => ch.send(InvokeResponseBody::Json(v.to_string())),
+    };
+}
+
+#[tauri::command]
+fn desktop_info() -> serde_json::Value {
+    json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "os": std::env::consts::OS,
+        "modules": MODULES.iter().map(|(k, v)| (k.to_string(), json!(v))).collect::<serde_json::Map<_, _>>(),
+        "usb": policy::USB.iter().map(|(v, p, _)| json!({ "vendorId": v, "productId": p })).collect::<Vec<_>>(),
+        "net": policy::NET.iter().map(|(v, p, _)| json!({ "vendorId": v, "productId": p })).collect::<Vec<_>>(),
+        "secrets": policy::secret_names(),
+        "systemSsh": policy::SYSTEM_SSH.iter().map(|(h, p, _)| json!({ "host": h, "port": p })).collect::<Vec<_>>(),
+    })
+}
+
+/// A line from the page to the app's stderr (debugging; FPVOS_DESKTOP_EVAL).
+#[tauri::command]
+fn desktop_log(text: String) {
+    eprintln!("page: {text}");
+}
+
+#[tauri::command]
+fn open_external(url: String) -> Result<(), String> {
+    open_in_browser(&url)
+}
+
+// ---- serial ----------------------------------------------------------------
+
+#[tauri::command(async)]
+fn serial_list() -> Result<Vec<serial::PortInfo>, String> {
+    serial::list()
+}
+
+#[tauri::command(async)]
+fn serial_open(state: State<'_, serial::Serial>, path: String, baud_rate: u32, on_data: Channel) -> Result<u32, String> {
+    state.open(&path, baud_rate, move |e| match e {
+        serial::Event::Bytes(b) => bytes_or_json(&on_data, Ok(b)),
+        serial::Event::Lost(why) => bytes_or_json(&on_data, Err(json!({ "lost": why }))),
+    })
+}
+
+#[tauri::command(async)]
+fn serial_write(state: State<'_, serial::Serial>, request: Request<'_>) -> Result<(), String> {
+    state.write(header(&request, "x-port")?, raw_body(&request)?)
+}
+
+#[tauri::command(async)]
+fn serial_signals(
+    state: State<'_, serial::Serial>,
+    id: u32,
+    dtr: Option<bool>,
+    rts: Option<bool>,
+    brk: Option<bool>,
+) -> Result<(), String> {
+    state.signals(id, dtr, rts, brk)
+}
+
+#[tauri::command(async)]
+fn serial_close(state: State<'_, serial::Serial>, id: u32) {
+    state.close(id)
+}
+
+// ---- usb -------------------------------------------------------------------
+
+/// The allowed devices present, listed with no rights (on macOS the root
+/// helper starts on the first open, or at usb_ready).
+#[tauri::command(async)]
+fn usb_list(state: State<'_, Usb>) -> Result<Vec<usb::UsbDevice>, String> {
+    state.lister()?.list()
+}
+
+/// Start the backend now (on macOS: the administrator prompt), so a recipe
+/// asks before its step begins rather than halfway through it.
+#[tauri::command(async)]
+fn usb_ready(state: State<'_, Usb>) -> Result<(), String> {
+    state.backend().map(drop)
+}
+
+#[tauri::command(async)]
+fn usb_open(state: State<'_, Usb>, key: String) -> Result<u32, String> {
+    state.backend()?.open(&key)
+}
+
+#[tauri::command(async)]
+fn usb_claim(state: State<'_, Usb>, handle: u32, interface: u8) -> Result<(), String> {
+    state.backend()?.claim(handle, interface)
+}
+
+#[tauri::command(async)]
+fn usb_release(state: State<'_, Usb>, handle: u32, interface: u8) -> Result<(), String> {
+    state.backend()?.release(handle, interface)
+}
+
+#[tauri::command(async)]
+fn usb_control_in(state: State<'_, Usb>, handle: u32, setup: usb::Setup, length: u16) -> Result<InvokeResponseBody, String> {
+    state.backend()?.control_in(handle, setup, length).map(InvokeResponseBody::Raw)
+}
+
+/// Body: the data; x-device, and the setup as x-setup (JSON).
+#[tauri::command(async)]
+fn usb_control_out(state: State<'_, Usb>, request: Request<'_>) -> Result<(), String> {
+    let setup: String = header(&request, "x-setup")?;
+    let setup = serde_json::from_str(&setup).map_err(|e| e.to_string())?;
+    state.backend()?.control_out(header(&request, "x-device")?, setup, raw_body(&request)?)
+}
+
+/// One packet to x-endpoint, or with x-batch several, each its own transfer,
+/// in order; the first failure stops the rest.
+#[tauri::command(async)]
+fn usb_out(state: State<'_, Usb>, request: Request<'_>) -> Result<(), String> {
+    let (h, ep, body): (u32, u8, _) = (header(&request, "x-device")?, header(&request, "x-endpoint")?, raw_body(&request)?);
+    let packets = if request.headers().get("x-batch").is_some() { batch(body)? } else { vec![body] };
+    state.backend()?.out(h, ep, &packets)
+}
+
+/// Read `endpoint` continuously: each packet to `on_data`, then {"end"}.
+#[tauri::command(async)]
+fn usb_listen(state: State<'_, Usb>, handle: u32, endpoint: u8, size: usize, on_data: Channel) -> Result<u32, String> {
+    state.backend()?.listen(
+        handle,
+        endpoint,
+        size,
+        Box::new(move |e| match e {
+            usb::Event::Data(b) => bytes_or_json(&on_data, Ok(b)),
+            usb::Event::End(why) => bytes_or_json(&on_data, Err(json!({ "end": why }))),
+        }),
+    )
+}
+
+#[tauri::command(async)]
+fn usb_close(state: State<'_, Usb>, handle: u32) {
+    if let Ok(b) = state.backend() {
+        b.close(handle)
+    }
+}
+
+// ---- driver ----------------------------------------------------------------
+
+#[tauri::command(async)]
+fn driver_prepare(vendor_id: u16, product_id: u16) -> Result<driver::Ready, String> {
+    driver::prepare(vendor_id, product_id)
+}
+
+// ---- net, ssh --------------------------------------------------------------
+
+#[tauri::command(async)]
+fn net_connect(state: State<'_, net::Net>, link: net::Link, on_event: Channel) -> Result<u32, String> {
+    state.connect(
+        &link,
+        Box::new(move |e| match e {
+            net::Event::Data(b) => bytes_or_json(&on_event, Ok(b)),
+            net::Event::Json(v) => bytes_or_json(&on_event, Err(v)),
+        }),
+    )
+}
+
+#[tauri::command(async)]
+fn net_write(state: State<'_, net::Net>, request: Request<'_>) -> Result<(), String> {
+    state.write(header(&request, "x-conn")?, raw_body(&request)?)
+}
+
+#[tauri::command(async)]
+fn net_close(state: State<'_, net::Net>, id: u32) -> Result<(), String> {
+    state.close(id)
+}
+
+/// Stage bytes for a later command (ssh_exec's input); their id.
+#[tauri::command]
+fn blob_put(state: State<'_, Blobs>, request: Request<'_>) -> Result<u32, String> {
+    let id = state.1.fetch_add(1, Ordering::Relaxed) + 1;
+    state.0.lock().unwrap().insert(id, raw_body(&request)?.to_vec());
+    Ok(id)
+}
+
+#[tauri::command(async)]
+fn ssh_exec(blobs: State<'_, Blobs>, exec: net::Exec, input: Option<u32>, on_event: Channel) -> Result<serde_json::Value, String> {
+    let input = match input {
+        Some(id) => blobs.0.lock().unwrap().remove(&id).ok_or("The input is gone.")?,
+        None => Vec::new(),
+    };
+    net::exec(
+        exec,
+        input,
+        Box::new(move |e| match e {
+            net::Event::Data(b) => bytes_or_json(&on_event, Ok(b)),
+            net::Event::Json(v) => bytes_or_json(&on_event, Err(v)),
+        }),
+    )
+}
+
+fn page_url(args: &[String]) -> Url {
+    let given = args
+        .iter()
+        .position(|a| a == "--page")
+        .and_then(|i| args.get(i + 1).cloned())
+        .or_else(|| std::env::var("FPVOS_COMPANION_URL").ok());
+    match given.as_deref().map(Url::parse) {
+        Some(Ok(u)) if is_flasher_page(&u) => u,
+        Some(_) => {
+            eprintln!("--page: only the Companion's site or localhost; using {LIVE_PAGE}");
+            Url::parse(LIVE_PAGE).unwrap()
+        }
+        None => Url::parse(LIVE_PAGE).unwrap(),
+    }
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    #[cfg(unix)]
+    if let Some(i) = args.iter().position(|a| a == "--usb-helper") {
+        std::process::exit(helper::run_helper(args.get(i + 1).map(String::as_str).unwrap_or("")));
+    }
+    let page = page_url(&args);
+
+    tauri::Builder::default()
+        .manage(serial::Serial::default())
+        .manage(Usb::default())
+        .manage(net::Net::default())
+        .manage(Blobs::default())
+        .invoke_handler(tauri::generate_handler![
+            desktop_info,
+            desktop_log,
+            open_external,
+            serial_list,
+            serial_open,
+            serial_write,
+            serial_signals,
+            serial_close,
+            usb_list,
+            usb_ready,
+            usb_open,
+            usb_claim,
+            usb_release,
+            usb_control_in,
+            usb_control_out,
+            usb_out,
+            usb_listen,
+            usb_close,
+            driver_prepare,
+            net_connect,
+            net_write,
+            net_close,
+            blob_put,
+            ssh_exec,
+        ])
+        .setup(move |app| {
+            WebviewWindowBuilder::new(app, "main", WebviewUrl::External(page.clone()))
+                .title("fpvOS Companion")
+                .inner_size(900.0, 860.0)
+                .min_inner_size(420.0, 500.0)
+                .background_color(tauri::window::Color(6, 32, 47, 255))
+                // Data only: what this app offers. The code that uses it is
+                // the page's (desktop-shim.js), so it updates with the site.
+                .initialization_script(&format!(
+                    "Object.defineProperty(globalThis, 'FPVOS_DESKTOP', {{ value: Object.freeze({}), enumerable: false }});",
+                    desktop_info()
+                ))
+                // The page's own drag and drop of a firmware file.
+                .disable_drag_drop_handler()
+                // Any other site opens in the browser, not in this window
+                // (which would give it the modules).
+                .on_navigation(|url| {
+                    if is_flasher_page(url) {
+                        return true;
+                    }
+                    let _ = open_in_browser(url.as_str());
+                    false
+                })
+                .build()?;
+            // Debug builds: FPVOS_DESKTOP_EVAL runs a script in the page once
+            // it has loaded (a check, driven from a terminal).
+            #[cfg(debug_assertions)]
+            if let Ok(script) = std::env::var("FPVOS_DESKTOP_EVAL") {
+                let window = tauri::Manager::get_webview_window(app, "main").expect("main window");
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(4));
+                    let _ = window.eval(&script);
+                });
+            }
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("fpvOS Companion");
+}

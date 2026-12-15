@@ -1,0 +1,42 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "companion-pages",
+  "description": "The Companion's own pages (the site, or a checkout served on this computer) get the native modules; no other page does.",
+  "windows": [
+    "main"
+  ],
+  "remote": {
+    "urls": [
+      "https://gehee.github.io/fpvOS_companion/*",
+      "http://localhost:*/*",
+      "http://127.0.0.1:*/*"
+    ]
+  },
+  "permissions": [
+    "core:default",
+    "allow-desktop-info",
+    "allow-desktop-log",
+    "allow-open-external",
+    "allow-serial-list",
+    "allow-serial-open",
+    "allow-serial-write",
+    "allow-serial-close",
+    "allow-serial-signals",
+    "allow-usb-list",
+    "allow-usb-ready",
+    "allow-usb-open",
+    "allow-usb-claim",
+    "allow-usb-release",
+    "allow-usb-control-in",
+    "allow-usb-control-out",
+    "allow-usb-out",
+    "allow-usb-listen",
+    "allow-usb-close",
+    "allow-driver-prepare",
+    "allow-net-connect",
+    "allow-net-write",
+    "allow-net-close",
+    "allow-blob-put",
+    "allow-ssh-exec"
+  ]
+}

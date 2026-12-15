@@ -1,0 +1,36 @@
+{
+  "_comment": [
+    "The /preview1/ page: the developers' page, not linked from the others. The deploy",
+    "(.github/workflows/pages.yml) downloads each file, checks its sha256 and publishes it",
+    "on the page (make-catalog.mjs --every-board). Only these: no fpvOS releases",
+    "(\"releases\": false), so other boards list nothing here.",
+    "The BETAFPV P1 Air's and P1 ground units' bundles with the root mounted from flash",
+    "(rootfs.squashfs), fpvOS next ee0531f, 2026.11.beta1+gee0531f0, which this commit's",
+    "P1 recoveries take. Not yet run on hardware. Files: a secret gist at a fixed revision.",
+    "A new test build is a change here and a redeploy (move the preview1 tag)."
+  ],
+  "release": "2026.11.beta1+gee0531f0",
+  "releases": false,
+  "files": [
+    {
+      "name": "fpvos-p1-air-2026.11.beta1-gee0531f0.fwu",
+      "url": "https://gist.githubusercontent.com/gehee/090332ace9401a4c851fda9fb496fafa/raw/dd4745fb46c2e58cb7f7b085b6c9c5c1a6b7464b/fpvos-p1-air-2026.11.beta1-gee0531f0.fwu",
+      "sha256": "7731cd845d0ac1d10c997107a394483ad338774aa754f5134e1563a6ec1ec33a"
+    },
+    {
+      "name": "fpvos-vr04-hd-pro-2026.11.beta1-gee0531f0.fwu",
+      "url": "https://gist.githubusercontent.com/gehee/090332ace9401a4c851fda9fb496fafa/raw/dd4745fb46c2e58cb7f7b085b6c9c5c1a6b7464b/fpvos-vr04-hd-pro-2026.11.beta1-gee0531f0.fwu",
+      "sha256": "be51d4495daba688a4814d659a7bbd7e3e5238e363a4f56c53a1dbf033582bee"
+    },
+    {
+      "name": "fpvos-vr04-hd-2026.11.beta1-gee0531f0.fwu",
+      "url": "https://gist.githubusercontent.com/gehee/090332ace9401a4c851fda9fb496fafa/raw/dd4745fb46c2e58cb7f7b085b6c9c5c1a6b7464b/fpvos-vr04-hd-2026.11.beta1-gee0531f0.fwu",
+      "sha256": "bd8ea926966f8ee89d35b67c6811c85f0e35925f9b03a7aa41b7d3cac48f076b"
+    },
+    {
+      "name": "fpvos-p1-hd-vrx-2026.11.beta1-gee0531f0.fwu",
+      "url": "https://gist.githubusercontent.com/gehee/090332ace9401a4c851fda9fb496fafa/raw/dd4745fb46c2e58cb7f7b085b6c9c5c1a6b7464b/fpvos-p1-hd-vrx-2026.11.beta1-gee0531f0.fwu",
+      "sha256": "3957d2beb0a9d5bca0c64223a9804be2b7f3c2672c8648feeb5b73ddb167d330"
+    }
+  ]
+}

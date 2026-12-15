@@ -1,0 +1,163 @@
+/* The Gallery view (export/export-view.js), on the Companion's styles. */
+body[data-view="gallery"] #unsupported { display: none; }
+#gallery h1 { margin-bottom: 6px; }
+.export-bad { color: var(--warn); }
+.export-stage { position: relative; margin-top: 12px; background: #000; border-radius: 8px; overflow: hidden; aspect-ratio: 16 / 9; }
+.export-stage video, .export-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.export-stage canvas { pointer-events: none; }
+.export-stage canvas[hidden], .export-stage video[hidden] { display: none; }
+#export-preview-note { margin-top: 8px; min-height: 1.2em; }
+#export-result { margin-top: 14px; padding: 10px 12px; border-radius: 8px; border-left: 3px solid; overflow-wrap: anywhere; }
+#export-result[data-ok="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--accent); }
+#export-result[data-ok="false"] { border-color: var(--error); background: color-mix(in srgb, var(--error) 12%, transparent); color: color-mix(in srgb, var(--error) 75%, var(--text)); }
+.export-save { color: var(--text); font-weight: 600; }
+/* File names as the card has them, not in the headings' capitals. */
+#export-name, .dvr-info b { text-transform: none; letter-spacing: 0.02em; }
+
+/* The list: a recording opens on a click. */
+.dvr-foot { display: flex; align-items: center; gap: 14px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+.dvr-foot .note { flex: 1; }
+.dvr-sources { margin-top: 10px; }
+#export-receiver { margin-top: 2px; }
+#dvr-list-panel .panel-head h1 { margin: 0; }
+/* The gallery: a card per recording, its thumbnail from the receiver. */
+.dvr-bar { display: flex; align-items: center; gap: 14px; margin-top: 14px; min-height: 28px; }
+.dvr-bar-actions { margin-left: auto; display: flex; align-items: center; gap: 14px; }
+button.danger { border-color: var(--error); color: var(--error); }
+button.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--error) 14%, transparent); color: var(--error); }
+#dvr-delete-note { min-height: 1.2em; margin-top: 4px; }
+#dvr-delete-note[data-state="failed"] { color: var(--error); }
+.dvr-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px; margin-top: 8px; }
+.dvr-grid > p { grid-column: 1 / -1; }
+.dvr-card { position: relative; background: var(--sunk); border: 1px solid var(--line); border-radius: 10px; overflow: hidden;
+  cursor: pointer; transition: border-color 0.15s; }
+.dvr-card:hover, .dvr-card:focus-visible { border-color: var(--accent); outline: none; }
+.dvr-card[data-bad="true"], .dvr-card[data-recording="true"] { cursor: default; }
+.dvr-card[data-bad="true"] .dvr-thumb { opacity: 0.6; }
+.dvr-card[data-selected="true"] { border-color: var(--data); box-shadow: 0 0 0 1px var(--data) inset; }
+.dvr-thumb { position: relative; aspect-ratio: 16 / 9; background: color-mix(in srgb, var(--quiet) 22%, var(--ground)); overflow: hidden; }
+.dvr-thumb[data-thumb="waiting"]::after { content: ''; position: absolute; inset: 0;
+  background: linear-gradient(100deg, transparent 30%, color-mix(in srgb, var(--text) 8%, transparent) 50%, transparent 70%);
+  background-size: 200% 100%; animation: dvr-shimmer 1.4s linear infinite; }
+@keyframes dvr-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) { .dvr-thumb[data-thumb="waiting"]::after { animation: none; } }
+.dvr-thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.dvr-badges { position: absolute; top: 8px; left: 8px; display: flex; gap: 6px; z-index: 1; }
+.dvr-badge { padding: 2px 7px; border-radius: 4px; font-size: 11px; font-weight: 700; letter-spacing: 0.08em;
+  background: color-mix(in srgb, var(--ground) 80%, transparent); color: var(--accent); }
+.dvr-badge.rec { color: var(--text); background: var(--error); }
+.dvr-length { position: absolute; right: 8px; bottom: 8px; z-index: 1; padding: 2px 6px; border-radius: 4px; font-size: 12px;
+  font-variant-numeric: tabular-nums; background: color-mix(in srgb, #000 65%, transparent); color: var(--text); }
+.dvr-info { padding: 9px 11px 11px; display: grid; gap: 2px; }
+.dvr-info b { font-weight: 600; font-size: 14px; }
+.dvr-info small { color: var(--quiet); font-size: 12.5px; }
+.dvr-info small.export-bad { color: var(--warn); }
+.dvr-trash, .dvr-check { position: absolute; top: 6px; right: 6px; z-index: 2; }
+.dvr-trash { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border-radius: 6px;
+  border: none; background: color-mix(in srgb, var(--ground) 78%, transparent); color: var(--quiet); }
+.dvr-trash:hover:not(:disabled), .dvr-trash:focus-visible { color: var(--error); }
+.dvr-check { width: 20px; height: 20px; accent-color: var(--data); cursor: pointer; }
+/* Copying from the receiver. */
+.dvr-copy h2 { text-transform: none; letter-spacing: 0.02em; margin: 0 0 4px; }
+.dvr-copy-figure { display: flex; align-items: baseline; gap: 14px; margin: 18px 0 8px; }
+.dvr-copy-figure > span:first-child { font-size: 34px; font-weight: 600; color: var(--accent); font-variant-numeric: tabular-nums; }
+.dvr-copy .track { height: 12px; }
+#dvr-copy-bar[data-state="failed"] { background: var(--error); }
+.dvr-copy .dvr-foot button { margin-left: auto; }
+/* The editor: the player, the trim, the export. */
+.dvr-item-head h2 { margin: 0; text-transform: none; letter-spacing: 0.02em; }
+.export-stage canvas[hidden] { display: none; }
+#export-go { text-transform: none; letter-spacing: 0.02em; }
+
+/* ---- The editor's controls: a settings sheet, switches, segmented buttons. */
+/* A switch: a role="switch" button, its knob a span. */
+button.switch { position: relative; flex: none; width: 46px; height: 28px; padding: 0; border: none; border-radius: 14px;
+  background: color-mix(in srgb, var(--quiet) 38%, var(--sunk)); transition: background-color 0.2s ease; }
+button.switch > span { position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%; background: #fff;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.35); transition: transform 0.2s cubic-bezier(0.3, 0.7, 0.4, 1); }
+button.switch[aria-checked="true"] { background: var(--accent); }
+button.switch[aria-checked="true"] > span { transform: translateX(18px); }
+button.switch:hover:not(:disabled) { filter: brightness(1.08); }
+button.switch:focus-visible { outline: 2px solid var(--data); outline-offset: 2px; }
+button.switch:disabled { opacity: 0.4; }
+@media (prefers-reduced-motion: reduce) { button.switch, button.switch > span { transition: none; } }
+/* A small rounded secondary button. */
+button.pill { padding: 6px 13px; border-radius: 999px; font-size: 12.5px; white-space: nowrap; text-transform: none; letter-spacing: 0.01em; }
+
+.dvr-sheet { border: 1px solid var(--line); border-radius: 14px; background: color-mix(in srgb, var(--sunk) 55%, transparent); overflow: hidden; }
+.dvr-row-text { flex: 1; min-width: 0; display: grid; gap: 3px; }
+.dvr-row-text small { color: var(--quiet); font-size: 12.5px; line-height: 1.35; overflow-wrap: anywhere; }
+.dvr-rows { display: grid; }
+.dvr-row { display: flex; align-items: center; gap: 14px; padding: 14px 18px; border-top: 1px solid var(--line); }
+.dvr-row:first-child { border-top: none; }
+.dvr-row-text b { font-size: 14px; font-weight: 600; }
+.dvr-row-stack { flex-direction: column; align-items: stretch; gap: 10px; }
+.dvr-seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; width: 100%; border-radius: 10px; }
+.dvr-seg button { display: grid; gap: 2px; padding: 8px 6px; border-radius: 7px; font-size: 12.5px; text-transform: none; letter-spacing: 0.02em; }
+.dvr-seg button[hidden] { display: none; }
+.dvr-seg button small { font-size: 10.5px; font-weight: 500; opacity: 0.75; letter-spacing: 0; }
+.dvr-seg button[aria-checked="true"] { background: var(--text); color: var(--ground); box-shadow: 0 1px 4px rgb(0 0 0 / 0.3); }
+
+/* The transport, under the player: play, one timeline, the time. The
+   timeline is the trim too: the part kept framed between its two handles,
+   the rest dimmed; the playhead a white line over it. */
+.dvr-transport { display: flex; align-items: center; gap: 14px; margin-top: 12px; }
+button.dvr-play { flex: none; display: grid; place-items: center; width: 46px; height: 46px; padding: 0; border-radius: 50%;
+  border: none; background: var(--text); color: var(--ground); }
+button.dvr-play:hover:not(:disabled) { color: var(--ground); filter: brightness(0.92); }
+button.dvr-play svg { width: 20px; height: 20px; fill: currentColor; }
+button.dvr-play .i-pause, button.dvr-play[data-playing="true"] .i-play { display: none; }
+button.dvr-play[data-playing="true"] .i-pause { display: inline; }
+.dvr-timeline { position: relative; flex: 1; height: 54px; margin: 0 14px; touch-action: none; cursor: pointer; user-select: none; }
+.dvr-tl-track { position: absolute; inset: 6px 0; border-radius: 6px; overflow: hidden; background: color-mix(in srgb, var(--quiet) 16%, var(--sunk)); }
+.dvr-tl-track canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+/* outside the part kept: dimmed, as QuickTime does */
+.dvr-tl-dim { position: absolute; top: 6px; bottom: 6px; background: rgb(0 0 0 / 0.6); pointer-events: none; }
+#dvr-tl-dim-start { left: 0; border-radius: 6px 0 0 6px; }
+#dvr-tl-dim-end { right: 0; border-radius: 0 6px 6px 0; }
+.dvr-tl-kept { position: absolute; top: 6px; bottom: 6px; box-sizing: border-box; border: 3px solid var(--accent); border-left: none; border-right: none;
+  pointer-events: none; }
+.dvr-tl-handle { position: absolute; top: 2px; bottom: 2px; width: 14px; padding: 0; border: none; border-radius: 4px 0 0 4px;
+  background: var(--accent); cursor: ew-resize; z-index: 2; transform: translateX(-100%); }
+.dvr-tl-handle[data-edge="end"] { border-radius: 0 4px 4px 0; transform: none; }
+.dvr-tl-handle::after { content: ''; position: absolute; top: 50%; left: 50%; width: 2px; height: 14px; margin: -7px 0 0 -1px; border-radius: 1px;
+  background: color-mix(in srgb, var(--ground) 70%, transparent); }
+.dvr-tl-handle:hover:not(:disabled) { filter: brightness(1.08); }
+.dvr-tl-handle:focus-visible { outline: 2px solid var(--data); outline-offset: 2px; }
+.dvr-timeline[data-drag="start"] #dvr-handle-start, .dvr-timeline[data-drag="end"] #dvr-handle-end { filter: brightness(1.15); }
+.dvr-tl-at { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--text); z-index: 3;
+  pointer-events: none; box-shadow: 0 0 0 1px rgb(0 0 0 / 0.35); }
+.dvr-tl-at::before { content: ''; position: absolute; top: -3px; left: 50%; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%; background: var(--text); }
+.dvr-time { flex: none; width: 13ch; text-align: right; color: var(--quiet); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dvr-trim-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; margin: 10px 0 0 58px; color: var(--quiet); font-size: 13px; }
+.dvr-trim-row .note { margin: 0; font-variant-numeric: tabular-nums; }
+.dvr-trim-point { display: flex; align-items: center; gap: 8px; }
+.dvr-trim-point input { width: 72px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--sunk); color: var(--text);
+  font: inherit; font-variant-numeric: tabular-nums; }
+.dvr-trim-point input:focus-visible { outline: 2px solid var(--data); outline-offset: 1px; }
+#dvr-trim-reset { margin-left: auto; }
+#dvr-trim-reset[hidden] { display: none; }
+@media (max-width: 600px) { .dvr-trim-row { margin-left: 0; } .dvr-time { min-width: 0; } }
+
+/* The export: one wide button under the sheet. */
+.dvr-edit-side .dvr-foot { flex-wrap: wrap; border-top: none; padding-top: 0; }
+button.dvr-export-go { position: relative; overflow: hidden; display: grid; place-items: center; align-content: center; gap: 2px;
+  width: 100%; min-height: 58px; order: -1; padding: 10px 18px; border-radius: 12px; font-size: 16px; font-weight: 600;
+  text-transform: none; letter-spacing: 0.01em; }
+.dvr-go-main, .dvr-go-sub { position: relative; z-index: 1; }
+.dvr-go-main { font-variant-numeric: tabular-nums; }
+.dvr-go-sub { font-size: 12px; font-weight: 500; opacity: 0.8; }
+.dvr-go-sub:empty { display: none; }
+/* exporting: the button is the progress bar, filled to the part done */
+button.dvr-export-go[data-busy="true"] { background: color-mix(in srgb, var(--accent) 22%, var(--sunk)); border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  color: var(--text); opacity: 1; cursor: progress; }
+button.dvr-export-go[data-busy="true"]::before { content: ''; position: absolute; inset: 0; width: var(--done, 0%); background: var(--accent);
+  transition: width 0.3s linear; }
+button.dvr-export-go[data-busy="true"] .dvr-go-main, button.dvr-export-go[data-busy="true"] .dvr-go-sub { mix-blend-mode: difference; color: #fff; }
+.dvr-edit-side .dvr-foot #export-cancel { margin: 2px auto 0; font-size: 12.5px; }
+/* Wide: the player and its trim on the left, the sheet and the export beside them. */
+.dvr-edit-side { margin-top: 16px; }
+@media (min-width: 1100px) {
+  .dvr-edit-body { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 24px; align-items: start; }
+  .dvr-edit-side { margin-top: 12px; position: sticky; top: 16px; }
+}

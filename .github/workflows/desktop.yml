@@ -1,0 +1,213 @@
+name: desktop
+
+# Builds the fpvOS Companion desktop app (desktop/) for macOS, Windows and
+# Linux. macOS and Windows browsers cannot drive the stock bootloader over
+# WebHID; on Linux Chrome can, so there the app is for its other modules (the
+# P1 AIO's USB network, SSH) and Chrome stays the way to export video (the
+# app's WebKitGTK has no WebCodecs). Everything it builds is in this repository: the
+# P1 AIO's USB network and Windows' WinUSB binding are desktop/src/engine,
+# libusb is rusb's vendored one, and the libwdi helper is built from
+# desktop/windows/build-winusb-helper.sh.
+#   fpvOS-Companion-macOS.zip   "fpvOS Companion.app" at the top level (ad-hoc
+#                             signed): the page's Terminal one-liner needs it there
+#   fpvOS-Companion-win.zip     "fpvOS Companion.exe", self-contained (libusb and the
+#                             WinUSB helper inside), plus license texts
+#   fpvOS-Companion-setup.exe   the same app as an NSIS installer
+#   fpvOS-Companion-linux-x86_64.AppImage   Linux, self-contained (udev rules
+#                             in the release beside it)
+#   fpvOS-Companion-linux-amd64.deb   Linux, with the udev rules installed
+#   60-fpvos-companion.rules  the udev rules, for the AppImage
+#
+# Run it by pushing a tag like `desktop-v0.2.0` (a release of this repository),
+# or by hand (workflow_dispatch: the files as the run's artifacts only, no
+# release). A tag with a hyphen after the version (`desktop-v0.2.0-preview`) is
+# a prerelease. The tag must be desktop/Cargo.toml's version.
+#
+# FPVOS_AIO_STOCK_PASSWORD (optional secret): BETAFPV's root password for stock
+# P1 firmware, built into the app (policy::secret). Without it the page asks
+# the user for it. It is never in this repository or on the site.
+
+on:
+  push:
+    tags: ['desktop-v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # A release tag must name this build's version (desktop/Cargo.toml), checked
+  # before the long builds rather than after them.
+  version:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - if: github.ref_type == 'tag'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          VER=$(sed -n 's/^version = "\(.*\)"/\1/p' desktop/Cargo.toml | head -1)
+          [ "$TAG" = "desktop-v$VER" ] || { echo "::error::tag $TAG is not this build's version, desktop-v$VER"; exit 1; }
+
+  macos:
+    needs: [version]
+    runs-on: macos-latest   # Apple Silicon: the app is arm64-only, as the Companion
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain and the Tauri CLI
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          cargo install tauri-cli --version '^2' --locked
+      - name: Build fpvOS Companion.app
+        working-directory: desktop
+        run: cargo tauri build --bundles app -- --locked
+        env:
+          FPVOS_AIO_STOCK_PASSWORD: ${{ secrets.FPVOS_AIO_STOCK_PASSWORD }}
+      - name: Ad-hoc sign and zip
+        run: |
+          set -eux
+          APP="desktop/target/release/bundle/macos/fpvOS Companion.app"
+          cp LICENSE "$APP/Contents/Resources/LICENSE.txt"
+          codesign --force --deep --sign - "$APP"
+          codesign --verify --strict "$APP"
+          ditto -c -k --keepParent "$APP" fpvOS-Companion-macOS.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: fpvOS-Companion-macOS.zip
+          if-no-files-found: error
+
+  # fpvos-winusb.exe: the libwdi helper the Windows app runs (elevated) to bind
+  # WinUSB to the bootloader or to stock's RNDIS function.
+  winusb-helper:
+    needs: [version]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: MinGW-w64
+        run: sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64
+      - name: Build
+        run: CC=x86_64-w64-mingw32-gcc-posix desktop/windows/build-winusb-helper.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: winusb-helper
+          path: |
+            desktop/windows/out/fpvos-winusb.exe
+            desktop/windows/libwdi/COPYING-LGPL
+          if-no-files-found: error
+
+  windows:
+    needs: [winusb-helper]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: winusb-helper
+          path: winusb-helper
+      - name: Toolchain and the Tauri CLI
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable-x86_64-pc-windows-msvc
+          cargo install tauri-cli --version '^2' --locked
+      - name: Locate the helper (build.rs embeds it)
+        shell: bash
+        run: echo "FPVOS_WINUSB_HELPER=$(cygpath -w "$(find "$PWD/winusb-helper" -name fpvos-winusb.exe | head -1)")" >> "$GITHUB_ENV"
+      - name: Build (the exe and its NSIS installer)
+        working-directory: desktop
+        run: cargo tauri build --bundles nsis -- --locked
+        env:
+          FPVOS_AIO_STOCK_PASSWORD: ${{ secrets.FPVOS_AIO_STOCK_PASSWORD }}
+      - name: Stage
+        shell: bash
+        run: |
+          set -eux
+          mkdir -p stage
+          cp desktop/target/release/fpvos-companion.exe "stage/fpvOS Companion.exe"
+          cp LICENSE stage/LICENSE.txt
+          cp "$(find winusb-helper -name COPYING-LGPL)" stage/LICENSE-libwdi.txt
+          # libusb is vendored into the exe (LGPL-2.1): its licence goes with it
+          LU=$(sed -n '/^name = "libusb1-sys"$/{n;s/^version = "\(.*\)"$/\1/p;}' desktop/Cargo.lock)
+          CH=$(cygpath -u "${CARGO_HOME:-$USERPROFILE/.cargo}")
+          cp "$(ls -d "$CH"/registry/src/*/libusb1-sys-"$LU" | head -1)/libusb/COPYING" stage/LICENSE-libusb.txt
+          cp "$(find desktop/target/release/bundle/nsis -name '*.exe' | head -1)" fpvOS-Companion-setup.exe
+      - name: Zip
+        shell: pwsh
+        run: Compress-Archive -Path stage\* -DestinationPath fpvOS-Companion-win.zip -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            fpvOS-Companion-win.zip
+            fpvOS-Companion-setup.exe
+          if-no-files-found: error
+
+  # Ubuntu 22.04's glibc, so the AppImage and .deb run on older systems too.
+  linux:
+    needs: [version]
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: WebKitGTK and the build's libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev \
+            libudev-dev libssl-dev pkg-config patchelf file
+      - name: Toolchain and the Tauri CLI
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          cargo install tauri-cli --version '^2' --locked
+      - name: Build (AppImage and .deb)
+        working-directory: desktop
+        run: cargo tauri build --bundles appimage,deb -- --locked
+        env:
+          FPVOS_AIO_STOCK_PASSWORD: ${{ secrets.FPVOS_AIO_STOCK_PASSWORD }}
+      - name: Name the files
+        run: |
+          set -eux
+          cp "$(find desktop/target/release/bundle/appimage -name '*.AppImage' | head -1)" fpvOS-Companion-linux-x86_64.AppImage
+          cp "$(find desktop/target/release/bundle/deb -name '*.deb' | head -1)" fpvOS-Companion-linux-amd64.deb
+          cp desktop/linux/60-fpvos-companion.rules .
+          dpkg-deb -c fpvOS-Companion-linux-amd64.deb | grep -q 'usr/lib/udev/rules.d/60-fpvos-companion.rules'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: |
+            fpvOS-Companion-linux-x86_64.AppImage
+            fpvOS-Companion-linux-amd64.deb
+            60-fpvos-companion.rules
+          if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: [macos, windows, linux]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: '{macos,windows,linux}'
+          merge-multiple: true
+      - name: Publish the files to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -eux
+          VER=$(sed -n 's/^version = "\(.*\)"/\1/p' desktop/Cargo.toml | head -1)
+          if [ "$TAG" != "desktop-v$VER" ]; then
+            echo "::error::tag $TAG is not this build's version, desktop-v$VER"; exit 1
+          fi
+          FLAGS=""
+          case "$TAG" in desktop-v*-*) FLAGS="--prerelease" ;; esac
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "fpvOS Companion $VER" $FLAGS \
+              --notes "The fpvOS Companion app for macOS, Windows and Linux: the Companion's page with native USB under it, for the one-time install from stock firmware that macOS and Windows browsers cannot do. On Linux, install the .deb, or for the AppImage copy 60-fpvos-companion.rules to /etc/udev/rules.d/; export video in Chrome."
+          fi
+          gh release upload "$TAG" dist/fpvOS-Companion-macOS.zip dist/fpvOS-Companion-win.zip dist/fpvOS-Companion-setup.exe \
+            dist/fpvOS-Companion-linux-x86_64.AppImage dist/fpvOS-Companion-linux-amd64.deb dist/60-fpvos-companion.rules --clobber

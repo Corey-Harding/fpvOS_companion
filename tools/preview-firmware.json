@@ -1,0 +1,97 @@
+{
+  "_comment": [
+    "The preview page's release candidate, before it is an fpvOS release: the deploy",
+    "(.github/workflows/pages.yml) downloads each file, checks its sha256, and lists it",
+    "first in /preview/'s catalog, every board included (make-catalog.mjs --every-board).",
+    "The live page never reads this. Files: two gists, each at a fixed revision: the",
+    "release candidate built at the 2026.11.beta1 tag, and the BETAFPV P1 ground units'",
+    "bundles, built from fpvOS 9fb3b6d as 2026.11.beta1 (the first gist is full). The P1",
+    "ground bundles have not run on hardware. Two more from a third gist, each a",
+    "release of its own. Releases are listed in the order they first appear here, and",
+    "the page and the Companion take a board's first one: the BETAFPV P1 Air's",
+    "2026.11.beta1+gfd633159 (fpvOS next, kestrel-air 371740f, stock 2.1.2's tuning) comes first, ahead of",
+    "the release candidate's P1 Air image; the P1 AIO's comes last: 2026.11.beta1+g35a9a509",
+    "(fpvOS next 35a9a50: fpvOS on whichever bank stock is not on, including units whose",
+    "stock runs from bank 1; its updater updates and returns to stock on both kinds, and",
+    "restarts into the USB loader on request; install and Back to stock run on such a unit).",
+    "The older AIO images are no longer listed: their updater refuses units whose stock",
+    "runs from bank 1, and a unit must not be downgraded onto one.",
+    "The BETAFPV VR04 HD Pro's and VR04 HD's 2026.11.beta1+g255c30bf come first:",
+    "fpvOS next 9a26f80 with PR #40 (255c30b): the display bridge and backlight",
+    "(#29), the DS1307 loaded after the GPIO rails (#30), malloc tunables and a",
+    "6 MiB smaller RAM root (#33), kestrel-gnd e595d9f1 (RX supply warning, VR04 HD",
+    "brightness, DVR split on a camera mode change, #35). Not yet run on a unit.",
+    "The VR04 HD Pro's earlier 2026.11.beta1+g02103c06 follows, ahead of the",
+    "release candidate's goggles Pro bundle: fpvOS main 02103c0, its display bridge on",
+    "I2C0, its backlight, its clock after a cold boot (issue #29); the bridge init's",
+    "retry has not run on a unit."
+  ],
+  "release": "2026.11.beta1",
+  "files": [
+    {
+      "name": "fpvos-vr04-hd-pro-2026.11.beta1-g255c30bf.fwu",
+      "url": "https://gist.githubusercontent.com/gehee/738507799fc5dff3c0d8088cb34cbc75/raw/d9c7c7417cdd4ffd3a0af6a28137293d77167451/fpvos-vr04-hd-pro-2026.11.beta1-g255c30bf.fwu",
+      "sha256": "a0c9c90fff7031111a4399b1e45b9e153cc1b53d8051d83412b005fac7ffafa6",
+      "release": "2026.11.beta1+g255c30bf"
+    },
+    {
+      "name": "fpvos-vr04-hd-2026.11.beta1-g255c30bf.fwu",
+      "url": "https://gist.githubusercontent.com/gehee/738507799fc5dff3c0d8088cb34cbc75/raw/d9c7c7417cdd4ffd3a0af6a28137293d77167451/fpvos-vr04-hd-2026.11.beta1-g255c30bf.fwu",
+      "sha256": "b2041af0eed528b74bfa5f921c8da760c15b7420aee169b1ba4f27230145f795",
+      "release": "2026.11.beta1+g255c30bf"
+    },
+    {
+      "name": "fpvos-p1-gnd-goggles-pro-2026.11.beta1-g02103c06.fwu",
+      "url": "https://gist.githubusercontent.com/gehee/738507799fc5dff3c0d8088cb34cbc75/raw/17ccb4826a8d99447d20709638f0ebac9097c9ba/fpvos-p1-gnd-goggles-pro-2026.11.beta1-g02103c06.fwu",
+      "sha256": "a1d68fa585f50bb7212ed36fc16c3a81e0081d166b53a6a62fe78a204cd1c515",
+      "release": "2026.11.beta1+g02103c06"
+    },
+    {
+      "name": "fpvos-p1-air-2026.11.beta1-gfd633159.fwu",
+      "url": "https://gist.githubusercontent.com/gehee/738507799fc5dff3c0d8088cb34cbc75/raw/3de471b600896bdf9e5b477f1fed640486c3ac18/fpvos-p1-air-2026.11.beta1-gfd633159.fwu",
+      "sha256": "d864ff15a6bf476fe4be2b2179df6372286f8313e6ec17a91465186eaf5d931f",
+      "release": "2026.11.beta1+gfd633159"
+    },
+    {
+      "name": "Ascent_H_Sky_18_21_10.img",
+      "url": "https://gist.githubusercontent.com/gehee/eb52744783c456b7f9101834ef99f82c/raw/e8a0804dfd8513dfa1c9bb3973a28bc66d83f0ef/Ascent_H_Sky_18_21_10.img",
+      "sha256": "11f6b02c58e372eca6e27d61c99893750b31dd22206e05edd0f864dc0369efb1"
+    },
+    {
+      "name": "fpvos-ascent-vrx-2026.11.beta1.fwu",
+      "url": "https://gist.githubusercontent.com/gehee/eb52744783c456b7f9101834ef99f82c/raw/e8a0804dfd8513dfa1c9bb3973a28bc66d83f0ef/fpvos-ascent-vrx-2026.11.beta1.fwu",
+      "sha256": "c1ac403521430523218265f3e6b541ba87acb5e605b4a4984a3296c42dd14326"
+    },
+    {
+      "name": "fpvos-p1-air-2026.11.beta1.fwu",
+      "url": "https://gist.githubusercontent.com/gehee/eb52744783c456b7f9101834ef99f82c/raw/e8a0804dfd8513dfa1c9bb3973a28bc66d83f0ef/fpvos-p1-air-2026.11.beta1.fwu",
+      "sha256": "731b2a2c67d208a4d05d9a9a89841c885cd3ee3e9a501610073334a5cdc57f52"
+    },
+    {
+      "name": "fpvos-p1-gnd-goggles-2026.11.beta1.fwu",
+      "url": "https://gist.githubusercontent.com/gehee/76dd1116ea9923163293f49cb18b34b6/raw/11009bc5e6330f771cceb77db81c74e678cd5533/fpvos-p1-gnd-goggles-2026.11.beta1.fwu",
+      "sha256": "7faba1bd48124fa3014417f3f486a46417a33aaeb6b98a237996b4cd996df757"
+    },
+    {
+      "name": "fpvos-p1-gnd-goggles-pro-2026.11.beta1.fwu",
+      "url": "https://gist.githubusercontent.com/gehee/76dd1116ea9923163293f49cb18b34b6/raw/11009bc5e6330f771cceb77db81c74e678cd5533/fpvos-p1-gnd-goggles-pro-2026.11.beta1.fwu",
+      "sha256": "6571d51ce4fac0f3512d67af17833ae113ce40b67c6d8649ba1c211a64cc7270"
+    },
+    {
+      "name": "fpvos-p1-gnd-vrx-2026.11.beta1.fwu",
+      "url": "https://gist.githubusercontent.com/gehee/76dd1116ea9923163293f49cb18b34b6/raw/11009bc5e6330f771cceb77db81c74e678cd5533/fpvos-p1-gnd-vrx-2026.11.beta1.fwu",
+      "sha256": "ecd9307e846b31b0bfb691f4b92bd50d2b509e1f2da4d8a0ea5e9a47a74a7ced"
+    },
+    {
+      "name": "fpvos-steadydigital-2026.11.beta1.fwu",
+      "url": "https://gist.githubusercontent.com/gehee/eb52744783c456b7f9101834ef99f82c/raw/e8a0804dfd8513dfa1c9bb3973a28bc66d83f0ef/fpvos-steadydigital-2026.11.beta1.fwu",
+      "sha256": "bb21e7b007e8305c1ef7ec3c3b04eef97d55ae1b44b3ab4c5bb252fe70d103eb"
+    },
+    {
+      "name": "fpvos-p1-aio-2026.11.beta1-g35a9a509.fwu",
+      "url": "https://gist.githubusercontent.com/gehee/738507799fc5dff3c0d8088cb34cbc75/raw/037eafb9ef8894d4325d7158c62a5fdc1588c004/fpvos-p1-aio-2026.11.beta1-g35a9a509.fwu",
+      "sha256": "74e2ceca0f023fab7a041d64d1353a0c4010eb8257584dee595d9861634b1d69",
+      "release": "2026.11.beta1+g35a9a509"
+    }
+  ]
+}

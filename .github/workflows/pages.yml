@@ -1,0 +1,192 @@
+name: pages
+
+# Tests every push to main and every pull request. Publishes to GitHub Pages,
+# which serves it over https as Web Serial needs, the commit the `live` tag
+# points to at the root, the commit the `preview` tag points to at /preview/,
+# the `preview1` tag's at /preview1/ and the `alpha` tag's at /alpha/ (index.html, application
+# modules, assets and fonts; not the tests). main moves on without changing
+# any page. Every deploy rebuilds them all, so a push of one tag keeps the
+# others; deleting `preview` or `alpha` takes its page down. Each page and its
+# firmware catalog are built from its own tagged commit (tools/build-page.sh),
+# so a tag push never changes another page; this file only runs them.
+#   git tag -f live <commit> && git push -f origin live
+#   git tag -f preview <commit> && git push -f origin preview
+#   git tag -f preview1 <commit> && git push -f origin preview1
+#   git tag -f alpha <commit> && git push -f origin alpha
+#   git push origin --delete preview
+# A tag push runs this file as it is in the tagged commit: a commit without
+# these triggers (an older one, a fork's pull request) is published by hand:
+#   gh workflow run pages.yml --ref main
+# and a commit whose copy of this file knows fewer pages publishes only those:
+# after tagging one (a `live` from before /alpha/, say), run it by hand too.
+# One-time setup: Settings > Pages > Build and deployment > Source: GitHub Actions;
+# Settings > Environments > github-pages > Deployment branches and tags: main and
+# the tags `live`, `preview`, `preview1` and `alpha`.
+
+on:
+  push:
+    branches: [main]
+    tags: [live, preview, preview1, alpha]
+  pull_request:
+  workflow_dispatch:
+  delete:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    # a run by hand or a tag deletion publishes the tags as they are: their
+    # tests may differ from main's
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test test/test.mjs test/archive.test.mjs test/profiles.test.mjs test/unlock.test.mjs test/fpvos.test.mjs test/bootstrap.test.mjs test/p1-bootstrap.test.mjs test/location.test.mjs test/hardware-matrix.test.mjs test/steadydigital-prepare.test.mjs test/prepare-support.test.mjs test/catalog-units.test.mjs test/companion-pages.test.mjs test/desktop-recipe.test.mjs test/p1-aio-recipe.test.mjs test/p1-aio-loader.test.mjs test/export.test.mjs
+      - name: P1 recovery image
+        run: |
+          python3 tools/package-p1-recovery.py --check
+          python3 tools/package-p1-gnd-recovery.py --check
+      - name: Browser integration (simulated devices)
+        run: node test/browser-check.mjs
+      - name: Browser check screenshots
+        # what the page showed when a step failed
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-check-screenshots
+          path: /tmp/flasher-check-*/
+          if-no-files-found: ignore
+
+  build:
+    # a push of `live`, `preview` or `alpha` once its tests pass, a run by hand,
+    # or the deletion of `preview` or `alpha` (test skipped)
+    if: ${{ !failure() && !cancelled() && (github.ref == 'refs/tags/live' || github.ref == 'refs/tags/preview' || github.ref == 'refs/tags/preview1' || github.ref == 'refs/tags/alpha' || github.event_name == 'workflow_dispatch' || (github.event_name == 'delete' && github.event.ref_type == 'tag' && (github.event.ref == 'preview' || github.event.ref == 'preview1' || github.event.ref == 'alpha'))) }}
+    needs: test
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # every tag, so live, preview and alpha are all at hand
+      - name: Site
+        # every tracked file of each tagged commit but the tests, docs, tools and
+        # repository files, so the step fits whatever layout that commit has; a
+        # commit carrying tools/version-site.py gets per-commit module URLs
+        run: |
+          publish() {   # ref, directory
+            mkdir -p "$2"
+            git archive "$1" | tar -x -C "$2"
+            (cd "$2" && rm -rf .github test docs tools .gitignore .gitattributes README.md LICENSE \
+              && find . -name '*.mjs' -delete)
+            if git cat-file -e "$1:tools/version-site.py" 2>/dev/null; then
+              git show "$1:tools/version-site.py" > "$RUNNER_TEMP/version-site.py"
+              python3 "$RUNNER_TEMP/version-site.py" "$2" "$(git rev-parse "$1^{commit}")"
+            fi
+          }
+          publish refs/tags/live _site
+          for page in preview preview1 alpha; do
+            if git rev-parse -q --verify "refs/tags/$page" >/dev/null; then
+              publish "refs/tags/$page" "_site/$page"
+            fi
+          done
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Firmware
+        # every fpvOS release's images, newest first, for the page's firmware
+        # choice: a browser cannot download them from the release page (no CORS
+        # on GitHub's asset host), so they are published next to the pages, and
+        # the Flasher Companion downloads only from these pages. They are
+        # downloaded once here; each page's catalog is then built by its own
+        # commit's tools/build-page.sh, run from a checkout of that tag, so the
+        # live commit builds the root page and the preview commit /preview/,
+        # whichever tag's push started this run. A tagged commit from before
+        # build-page.sh gets this commit's copy run from its own checkout.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          fw="$RUNNER_TEMP/fw"
+          mkdir -p "$fw"
+          gh release list -R gehee/fpvOS --exclude-drafts -L 20 --json tagName -q '.[].tagName' > "$fw/tags"
+          while read -r tag; do
+            mkdir -p "$fw/$tag"
+            gh release download "$tag" -R gehee/fpvOS -D "$fw/$tag" -p '*.img' -p '*.fwu' || rm -rf "$fw/$tag"
+          done < "$fw/tags"
+          for page in live preview preview1 alpha; do
+            out=_site/$page/firmware; [ "$page" = live ] && out=_site/firmware
+            [ "$page" = live ] || [ -d "_site/$page" ] || continue
+            src="$RUNNER_TEMP/src/$page"
+            git worktree add -q --detach "$src" "refs/tags/$page"
+            if [ ! -f "$src/tools/make-catalog.mjs" ]; then echo "$page: no catalog tool in its commit"; continue; fi
+            if [ ! -f "$src/tools/build-page.sh" ]; then
+              echo "$page: its commit has no tools/build-page.sh; this commit's copy runs in its checkout"
+              cp tools/build-page.sh "$src/tools/build-page.sh"
+            fi
+            echo "== $page, built by $(git rev-parse --short "refs/tags/$page^{commit}")"
+            bash "$src/tools/build-page.sh" "$page" "$PWD/$out" "$fw"
+          done
+      - name: Flasher Companion
+        # companion/<release>.json for each page's Flasher Companion release:
+        # the page's firmware/catalog.json with the page added. The app reads
+        # its own release's at start (fpvOS_flasher_companion src/page.rs), so
+        # the page whose commit names a release (RECOVERY_APP_RELEASE in
+        # prepare-support.js) owns that build: moving the tag moves the app.
+        # The live page names none and links the latest release, which it owns
+        # unless another page names it; two pages naming one release fail here.
+        # The live commit's tool writes them (this commit's if it has none).
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tool="$RUNNER_TEMP/src/live/tools/companion-pages.mjs"
+          [ -f "$tool" ] || tool=tools/companion-pages.mjs
+          if [ ! -f "$tool" ]; then echo "no companion tool"; exit 0; fi
+          named() {   # ref: the Companion release its commit names, if any (a page
+            # that names a desktop-v* release downloads the fpvOS Flasher app,
+            # which needs no companion/ file)
+            git show "$1:prepare-support.js" 2>/dev/null |
+              sed -n "s/^export const RECOVERY_APP_RELEASE = '\([^']*\)'.*/\1/p" | grep '^flasher-companion-v' | head -1 || true
+          }
+          rel=$(named refs/tags/live)
+          if [ -n "$rel" ]; then
+            entries=(".:$rel:named")
+          else
+            latest=$(gh release view -R gehee/fpvOS_flasher_companion --json tagName -q .tagName || true)
+            entries=(".:$latest:latest")
+          fi
+          for page in preview preview1 alpha; do
+            [ -d "_site/$page" ] || continue
+            entries+=("$page:$(named "refs/tags/$page"):named")
+          done
+          node "$tool" _site https://gehee.github.io/fpvOS_webapp/ "${entries[@]}"
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+  deploy:
+    # its own job, as GitHub's Pages template has it: deploy-pages found no
+    # artifact when it ran in the job that had just uploaded it
+    if: ${{ !failure() && !cancelled() && needs.build.result == 'success' }}
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+      actions: read   # deploy-pages lists this run's artifacts to find github-pages
+    # one deploy at a time; a newer push waits rather than cutting one short
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

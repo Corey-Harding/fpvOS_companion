@@ -1,0 +1,11 @@
+# fpvOS Companion: the USB devices its modules open (desktop/src/policy.rs),
+# for the user at the computer (uaccess), with no root. Installed by the .deb;
+# for the AppImage, copy it to /etc/udev/rules.d/ and replug the unit:
+#   sudo cp 60-fpvos-companion.rules /etc/udev/rules.d/ && sudo udevadm control --reload
+# Serial ports (the units' CDC ACM) need the dialout group instead:
+#   sudo usermod -aG dialout $USER   (then log out and in)
+
+# Artosyn U-Boot USB download gadget (P1, P1 ground units, SteadyDigital, P1 AIO)
+SUBSYSTEM=="usb", ATTRS{idVendor}=="1d6b", ATTRS{idProduct}=="0100", TAG+="uaccess"
+# stock BETAFPV P1 firmware's USB network (the P1 AIO), taken from rndis_host
+SUBSYSTEM=="usb", ATTRS{idVendor}=="1d6b", ATTRS{idProduct}=="0101", TAG+="uaccess"

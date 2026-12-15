@@ -1,0 +1,11 @@
+# From the Flasher Companion (fpvOS_flasher_app lib dcdb19b): aio_bundle and aio_gpt on make-fwu.mjs's .fwu, and aio's commands. The recipe must match it byte for byte.
+reference 627fa8614993b7ae523cd685060a9102e4daf5604dab814e04d406cb241952cc
+unit2 cbfdea35b1ee231d78bb97ca0d4426a04a67f006a3fa6146490ed371245120c5
+updater 376e5d3c4e2eb79fe4e1f87212c9aae3f668195a55a90262ef4aef4ab53c99f7
+bank1 2a513606bec70bb8b92440689f4f3d90707ee1acce8cf6887e15043880db86f2
+cmd check cd /tmp && rm -rf fpvos-p1-aio-install && tar -xf - && sh fpvos-p1-aio-install/install.sh check
+cmd bank1 cd /tmp && rm -rf fpvos-p1-aio-install && tar -xf - && sh fpvos-p1-aio-install/install.sh bank1
+cmd select cd /tmp && rm -rf fpvos-p1-aio-install && tar -xf - && sh fpvos-p1-aio-install/install.sh select
+cmd install cd /tmp && rm -rf fpvos-p1-aio-install && tar -xf - && sh fpvos-p1-aio-install/install.sh bank1 && sh fpvos-p1-aio-install/install.sh select && echo 'fpvOS: restarting the AIO' && sync && { (sleep 3; PATH=/sbin:/usr/sbin:/bin:/usr/bin reboot) </dev/null >/dev/null 2>&1 & }
+read PATH=/sbin:/usr/sbin:/bin:/usr/bin; echo '== cmdline'; cat /proc/cmdline; echo '== gpt0'; dd if=/dev/mtd4 bs=512 count=34 2>/dev/null | od -A x -t x1; echo '== tail'; dd if=/dev/mtd0 bs=4096 skip=8187 count=5 2>/dev/null | od -A x -t x1; echo '== end'
+diag PATH=/sbin:/usr/sbin:/bin:/usr/bin; echo '== version'; cat /usr/usrdata/sdk_version.json 2>&1; uname -a; echo '== cmdline'; cat /proc/cmdline; echo '== mtd'; cat /proc/mtd; echo '== partitions: name, first 16 bytes, lines holding a GPT header'; for d in /sys/class/mtd/mtd*[0-9]; do n=${d##*mtd}; [ $n != 0 ] || continue; echo "mtd$n $(cat $d/name) $(cat $d/offset 2>/dev/null) $(dd if=/dev/mtd$n bs=16 count=1 2>/dev/null | od -A n -t x1) efi=$(grep -c 'EFI PART' /dev/mtd$n 2>/dev/null)"; done; echo '== gpt partition (mtd4)'; dd if=/dev/mtd4 2>/dev/null | od -A x -t x1; echo '== flash end (mtd0, last 0x5000 bytes)'; dd if=/dev/mtd0 bs=4096 skip=8187 count=5 2>/dev/null | od -A x -t x1; echo '== end'

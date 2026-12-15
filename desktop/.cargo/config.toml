@@ -1,0 +1,10 @@
+# Windows (MSVC): the C runtime linked in, so the app needs no Visual C++
+# Redistributable (VCRUNTIME140.dll) on the user's PC.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+# libssh2 (libssh2-sys) leaves out the ssh-rsa host key (RSA with SHA-1) unless
+# this is defined, and a stock P1 AIO's dropbear 2019.78 has no other kind
+# (src/engine/ssh.rs HOST_KEY_METHODS; a test there checks it is in). A build
+# that sets a target's own CFLAGS (CFLAGS_x86_64_pc_windows_gnu) must repeat it.
+[env]
+CFLAGS = "-DLIBSSH2_RSA_SHA1_ENABLE"

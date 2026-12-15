@@ -1,0 +1,201 @@
+# From the Flasher Companion (fpvOS_flasher_app lib dcdb19b): aio_ram::start_from_ram on make-kernel.mjs's kernel against a recorder, aio.rs's loader_command text, aio_ram::CRASH_COMMAND. The loader recipe must match it.
+unpacked 70013 e3f060a8 7c0000
+bank 1
+load kernel 24400000 70656
+load device tree 22080000 2048
+cmd set x consol
+cmd set x ${x}e=tty
+cmd set x ${x}S0,11
+cmd set x ${x}52000
+cmd set x $x earlyc
+cmd set x ${x}on
+cmd set x $x loglev
+cmd set x ${x}el=4
+cmd set x $x mem=12
+cmd set x ${x}8M
+cmd set x $x clk_ig
+cmd set x ${x}nore_
+cmd set x ${x}unuse
+cmd set x ${x}d
+cmd set x $x root=/
+cmd set x ${x}dev/m
+cmd set x ${x}tdblo
+cmd set x ${x}ck17
+cmd set x $x rootfs
+cmd set x ${x}type=
+cmd set x ${x}squas
+cmd set x ${x}hfs
+cmd set x $x rootwa
+cmd set x ${x}it
+cmd set x $x ro
+cmd set bootargs $x
+cmd set H ffffffff
+cmd set H $H$H
+cmd set fdt_high $H
+cmd set A setenv
+cmd set i initrd_hi
+cmd set c $A $i
+cmd set c ${c}gh $H
+cmd run c
+cmd set B bootm_
+cmd set C boot_
+cmd set D mode
+cmd set E nosec
+cmd set c $A $B$C
+cmd set c $c$D $E
+cmd run c
+cmd set a 24400000
+cmd set r -
+cmd set f 22080000
+poke eeeeeeee
+cmd set b a106138
+cmd set c 24bff000
+cmd cp.l $b $c 1
+read 24bff000 4
+cmd set k bootm
+cmd set k $k start
+cmd set k $k $a $r
+cmd set k $k $f
+cmd set i ramdisk
+cmd set j bootm $i
+cmd set j $j $a
+cmd run k
+poke eeeeeeee
+cmd mw 24bff000 $?
+read 24bff000 4
+cmd bootm loados $a
+poke eeeeeeee
+cmd mw 24bff000 $?
+read 24bff000 4
+cmd set d 20200000
+poke 00000000
+cmd set s 1117d
+cmd set c 24bff000
+cmd crc32 $d $s $c
+read 24bff000 4
+cmd run j
+poke eeeeeeee
+cmd mw 24bff000 $?
+read 24bff000 4
+cmd bootm fdt $a
+poke eeeeeeee
+cmd mw 24bff000 $?
+read 24bff000 4
+cmd bootm prep $a
+poke eeeeeeee
+cmd mw 24bff000 $?
+read 24bff000 4
+read 22080000 4
+poke eeeeeeee
+cmd set b a106138
+cmd set c 24bff000
+cmd cp.l $b $c 1
+read 24bff000 4
+cmd mw a106138 202
+poke eeeeeeee
+cmd set b a106138
+cmd set c 24bff000
+cmd cp.l $b $c 1
+read 24bff000 4
+cmd bootm go $a
+bank 0
+load kernel 24400000 70656
+load device tree 22080000 2048
+cmd set x consol
+cmd set x ${x}e=tty
+cmd set x ${x}S0,11
+cmd set x ${x}52000
+cmd set x $x earlyc
+cmd set x ${x}on
+cmd set x $x loglev
+cmd set x ${x}el=4
+cmd set x $x mem=12
+cmd set x ${x}8M
+cmd set x $x clk_ig
+cmd set x ${x}nore_
+cmd set x ${x}unuse
+cmd set x ${x}d
+cmd set x $x root=/
+cmd set x ${x}dev/m
+cmd set x ${x}tdblo
+cmd set x ${x}ck16
+cmd set x $x rootfs
+cmd set x ${x}type=
+cmd set x ${x}squas
+cmd set x ${x}hfs
+cmd set x $x rootwa
+cmd set x ${x}it
+cmd set x $x ro
+cmd set bootargs $x
+cmd set H ffffffff
+cmd set H $H$H
+cmd set fdt_high $H
+cmd set A setenv
+cmd set i initrd_hi
+cmd set c $A $i
+cmd set c ${c}gh $H
+cmd run c
+cmd set B bootm_
+cmd set C boot_
+cmd set D mode
+cmd set E nosec
+cmd set c $A $B$C
+cmd set c $c$D $E
+cmd run c
+cmd set a 24400000
+cmd set r -
+cmd set f 22080000
+poke eeeeeeee
+cmd set b a106138
+cmd set c 24bff000
+cmd cp.l $b $c 1
+read 24bff000 4
+cmd set k bootm
+cmd set k $k start
+cmd set k $k $a $r
+cmd set k $k $f
+cmd set i ramdisk
+cmd set j bootm $i
+cmd set j $j $a
+cmd run k
+poke eeeeeeee
+cmd mw 24bff000 $?
+read 24bff000 4
+cmd bootm loados $a
+poke eeeeeeee
+cmd mw 24bff000 $?
+read 24bff000 4
+cmd set d 20200000
+poke 00000000
+cmd set s 1117d
+cmd set c 24bff000
+cmd crc32 $d $s $c
+read 24bff000 4
+cmd run j
+poke eeeeeeee
+cmd mw 24bff000 $?
+read 24bff000 4
+cmd bootm fdt $a
+poke eeeeeeee
+cmd mw 24bff000 $?
+read 24bff000 4
+cmd bootm prep $a
+poke eeeeeeee
+cmd mw 24bff000 $?
+read 24bff000 4
+read 22080000 4
+poke eeeeeeee
+cmd set b a106138
+cmd set c 24bff000
+cmd cp.l $b $c 1
+read 24bff000 4
+cmd mw a106138 202
+poke eeeeeeee
+cmd set b a106138
+cmd set c 24bff000
+cmd cp.l $b $c 1
+read 24bff000 4
+cmd bootm go $a
+loader-command 1 cd /tmp && rm -rf fpvos-p1-aio-install && tar -xf - && sh fpvos-p1-aio-install/install.sh check && cd fpvos-p1-aio-install && for p in 'kernel.img 13' 'betafpv-p1-aio.dtb 15' 'rootfs.squashfs 17'; do set -- $p; n=$(( $(wc -c < $1) / 4096 )); [ "$(dd if=/dev/mtd$2 bs=4096 count=$n 2>/dev/null | md5sum | cut -d' ' -f1)" = "$(md5sum < $1 | cut -d' ' -f1)" ] || { echo "fpvOS: STOP: the spare bank does not hold this app's $1: install fpvOS first"; echo 'fpvOS: Nothing was written.'; exit 1; }; done && echo 'fpvOS: the spare bank holds this image' && echo 'fpvOS: restarting into the USB loader' && sync && PATH=/sbin:/usr/sbin:/bin:/usr/bin /etc/fb_reboot 9311
+loader-command 0 cd /tmp && rm -rf fpvos-p1-aio-install && tar -xf - && sh fpvos-p1-aio-install/install.sh check && cd fpvos-p1-aio-install && for p in 'kernel.img 12' 'betafpv-p1-aio.dtb 14' 'rootfs.squashfs 16'; do set -- $p; n=$(( $(wc -c < $1) / 4096 )); [ "$(dd if=/dev/mtd$2 bs=4096 count=$n 2>/dev/null | md5sum | cut -d' ' -f1)" = "$(md5sum < $1 | cut -d' ' -f1)" ] || { echo "fpvOS: STOP: the spare bank does not hold this app's $1: install fpvOS first"; echo 'fpvOS: Nothing was written.'; exit 1; }; done && echo 'fpvOS: the spare bank holds this image' && echo 'fpvOS: restarting into the USB loader' && sync && PATH=/sbin:/usr/sbin:/bin:/usr/bin /etc/fb_reboot 9311
+crash-command PATH=/sbin:/usr/sbin:/bin:/usr/bin; tr '\000' '\n' < /proc/device-tree/compatible | grep -qx 'betafpv,p1-aio' && [ -s /etc/fpvos-version ] || { echo 'not fpvOS on a P1 AIO: nothing done'; exit 3; }; echo 'fpvOS P1 AIO: its kernel crashes now, on purpose'; sync; sleep 1; echo c > /proc/sysrq-trigger

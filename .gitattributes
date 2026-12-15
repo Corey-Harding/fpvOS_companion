@@ -1,0 +1,13 @@
+# Bootstrap hashes cover exact bytes, including the launcher and manifest.
+assets/ar9311-updater/** -text
+assets/p1-aio-installer/** -text
+test/fixtures/** -text
+
+# The desktop app (desktop/) is not part of the site: Pages publishes a git
+# archive of each tagged commit.
+desktop/ export-ignore
+
+# Export's HUD (export/hud/, built by export/wasm/build.sh): exact bytes. Its
+# build sources are not part of the site.
+export/hud/** -text
+export/wasm/ export-ignore
