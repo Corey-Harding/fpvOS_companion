@@ -578,9 +578,32 @@ function checkComposite(state, t, msg = '') {
   for (const [x, y, c] of expectedAt(t)) assert.deepEqual(pixel(px, x, y), c, `${msg} t=${t} at ${x},${y}`);
 }
 
+// What a recording holds: every track's samples, timed, the overlay's records
+// with their pictures inflated. Deflate's bytes differ between zlib builds
+// (Node 22 and 26 give different ones), so a recording made here is compared
+// to the committed one by content, not byte for byte.
+async function recordingContent(bytes) {
+  const rec = await readRecording(new Blob([bytes]));
+  const at = (s) => bytes.subarray(s.offset, s.offset + s.size);
+  const inflate = async (b) => new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer());
+  const out = { video: rec.samples.map((s, i) => [sampleUs(rec, i), Buffer.from(at(s)).toString('base64')]) };
+  for (const [k, t] of Object.entries(rec.tracks)) {
+    if (!t) { out[k] = null; continue; }
+    out[k] = [t.mime ?? null, t.timescale];
+    for (const [i, s] of t.samples.entries()) {
+      if (k !== 'overlay') { out[k].push([trackUs(t, i), Buffer.from(at(s)).toString('base64')]); continue; }
+      const p = parseOverlaySample(at(s));
+      for (const r of p.records) for (const q of r.rects ?? []) { q.argb = Buffer.from(await inflate(q.data)).toString('base64'); delete q.data; delete q.len; }
+      out[k].push([trackUs(t, i), p.sync, p.records]);
+    }
+  }
+  return out;
+}
+
 test('unified: the committed synthetic recording is what unified-sample.mjs makes', async () => {
-  const made = await makeUnified(await readFile(fixture(HEVC)));
-  assert.deepEqual(new Uint8Array(await readFile(fixture(UNIFIED))), made);
+  const made = new Uint8Array(await makeUnified(await readFile(fixture(HEVC))));
+  const committed = new Uint8Array(await readFile(fixture(UNIFIED)));
+  assert.deepEqual(await recordingContent(made), await recordingContent(committed));
 });
 
 test('unified: the tracks found by sample entry and mime; video as before', async () => {
