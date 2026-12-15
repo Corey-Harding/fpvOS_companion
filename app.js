@@ -886,8 +886,10 @@ async function download(url, name, size, onProgress) {
 // directory listing (python3 -m http.server). Every firmware file in it and in
 // the folders in it is offered as a test build, whichever unit is connected:
 // picking one shows its checks, which say whether this unit can take it. The
-// published site has no such folder.
+// published site has no such folder, so only a page served from this computer
+// or a private address looks for one (no 404 in the site's console).
 const TEST_DIR = new URL('test-firmware/', location.href);
+const BUILD_HOST = /^(localhost|127\.\d+\.\d+\.\d+|\[::1\]|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|[\w-]+\.local)$/.test(location.hostname);
 const TEST_FILE = /\.(img|fwu|zip|xz|gz|tgz|tar)$/i;
 
 // the links of a directory listing to what is inside it, null for no listing
@@ -914,7 +916,7 @@ async function scanTests() {
   const found = [];
   let top = null;
   try {
-    top = await listDir(TEST_DIR);
+    top = BUILD_HOST ? await listDir(TEST_DIR) : null;
     for (const u of top ?? []) {
       found.push(...((u.pathname.endsWith('/') ? await listDir(u) : [u]) ?? []).filter((f) => !f.pathname.endsWith('/')));
     }

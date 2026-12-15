@@ -167,8 +167,11 @@ jobs:
       - name: Name the files
         run: |
           set -eux
-          cp "$(find desktop/target/release/bundle/appimage -name '*.AppImage' | head -1)" fpvOS-Companion-linux-x86_64.AppImage
-          cp "$(find desktop/target/release/bundle/deb -name '*.deb' | head -1)" fpvOS-Companion-linux-amd64.deb
+          # -maxdepth 1: bundle/appimage/tools/ holds linuxdeploy's own AppImages
+          cp "$(find desktop/target/release/bundle/appimage -maxdepth 1 -name '*.AppImage' | head -1)" fpvOS-Companion-linux-x86_64.AppImage
+          cp "$(find desktop/target/release/bundle/deb -maxdepth 1 -name '*.deb' | head -1)" fpvOS-Companion-linux-amd64.deb
+          # the app with WebKitGTK inside, not a 16 MB linuxdeploy tool
+          [ "$(stat -c %s fpvOS-Companion-linux-x86_64.AppImage)" -gt 40000000 ]
           cp desktop/linux/60-fpvos-companion.rules .
           dpkg-deb -c fpvOS-Companion-linux-amd64.deb | grep -q 'usr/lib/udev/rules.d/60-fpvos-companion.rules'
       - uses: actions/upload-artifact@v4
