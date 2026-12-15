@@ -101,7 +101,12 @@ export function headerFacts(h) {
     const t = new Date(h.started);
     out.push(['Started', Number.isFinite(t.getTime()) ? t.toLocaleString() : String(h.started)]);
   }
-  const rx = h.receiver && typeof h.receiver === 'object' ? Object.values(h.receiver).filter((x) => x != null && typeof x !== 'object').join(' · ') : '';
+  // receiver.board: the build's. Before 2026-12-15 kestrel-gnd named every
+  // AR9311 receiver's build "ascent", whichever unit recorded; it is "ar9311".
+  const rx = h.receiver && typeof h.receiver === 'object'
+    ? Object.entries(h.receiver).filter(([, x]) => x != null && typeof x !== 'object')
+      .map(([k, x]) => (k === 'board' && x === 'ascent' ? 'ar9311' : x)).join(' · ')
+    : '';
   if (rx) out.push(['Receiver', rx]);
   const air = h.air && typeof h.air === 'object' ? h.air : null;
   if (air) {

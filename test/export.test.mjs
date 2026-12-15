@@ -645,6 +645,12 @@ test('unified: the JSON track: the header, the readings, the details, the CSV', 
   assert.equal(facts.Receiver, 'ascent-vrx');
   assert.match(facts['Air unit'], /^Ascent Lite · IMX415 · radio 1\.4\.2 · camera 180° · readout 15\.23 ms/);
   assert.equal(headerFacts({ ...HEADER, clock_valid: false }).some(([k]) => k === 'Started'), false);
+  // The AR9311 build was "ascent" in older recordings, whichever unit made them.
+  const rx = (receiver) => Object.fromEntries(headerFacts({ receiver })).Receiver;
+  assert.equal(rx({ board: 'ascent', model: 'Skyzone SteadyDigital (AR9311)' }), 'ar9311 · Skyzone SteadyDigital (AR9311)');
+  assert.equal(rx({ board: 'ar9311', model: 'Skyzone SteadyDigital (AR9311)' }), 'ar9311 · Skyzone SteadyDigital (AR9311)');
+  assert.equal(rx({ board: 'vrx_pro' }), 'vrx_pro');
+  assert.equal(rx({ model: 'ascent' }), 'ascent');   // only the board is renamed
   const csv = readingsCsv(m.readings).trim().split('\n');
   assert.equal(csv[0], 't_s,flight.alt_m,link.rssi_dbm,text.clock');
   assert.equal(csv[1], '0.100,1,-61,');
