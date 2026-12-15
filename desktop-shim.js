@@ -165,7 +165,7 @@
   // page's own window. items() is polled while it is open, so a unit that
   // comes up (a bootloader appearing) shows up in the list.
   function choose(title, items) {
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
       const host = document.createElement('div');
       const root = host.attachShadow({ mode: 'closed' });
       root.innerHTML = `<style>
@@ -205,7 +205,10 @@
         go.disabled = !picked;
       };
       const refresh = async () => {
-        try { shown = await items(); } catch (e) { shown = []; list.title = String(e?.message ?? e); }
+        try { shown = await items(); } catch (e) {
+          if (e?.fatal && !done) { done = true; clearTimeout(timer); dialog.close(); host.remove(); reject(e); return; }
+          shown = []; list.title = String(e?.message ?? e);
+        }
         if (done) return;
         if (picked && !shown.some((s) => s.id === picked.id)) picked = null;
         if (!picked && shown.length === 1) picked = shown[0];
@@ -225,11 +228,12 @@
   // desktopAuto (the app only; Chrome ignores it): a page that knows the
   // device it waits for (the unit, back under its next USB id) gets it with
   // no chooser, once exactly one matches; several open the chooser; none
-  // within `ms` is the chooser closed with nothing (NotFoundError).
+  // within `ms` is the chooser closed with nothing (NotFoundError). An error
+  // marked `fatal` (Windows refused the driver) ends the wait with it.
   async function waitForOne(items, ms) {
     const until = Date.now() + ms;
     for (;;) {
-      const found = await items().catch(() => []);
+      const found = await items().catch((e) => { if (e?.fatal) throw e; return []; });
       if (found.length) return found.length === 1 ? found[0] : 'several';
       if (Date.now() >= until) return null;
       await new Promise((r) => setTimeout(r, 500));
@@ -423,6 +427,12 @@
   const hidTarget = new EventTarget();
   const hidDevices = new Map();          // key -> HIDDevice, while present
   let hidStarted = false;                // the usb module is up (macOS: after the prompt)
+  // Windows: WinUSB goes on each allowed device before it is first opened
+  // (open under the system's HID driver, its handle would not survive the
+  // switch). Devices whose driver is done, and a refusal (the UAC prompt
+  // declined), which stops the asking until the next requestDevice.
+  const hidDriverReady = new Set();
+  let hidDriverError = null;
 
   // A device's HID interface: its number, interrupt IN (and its size) and
   // OUT endpoints. No OUT endpoint: reports go as SET_REPORT requests.
@@ -545,6 +555,7 @@
       try {
         const list = await usb.list();
         const keys = new Set(list.map((i) => i.key));
+        for (const key of hidDriverReady) if (!keys.has(key)) hidDriverReady.delete(key);
         for (const [key, d] of hidDevices) {
           if (keys.has(key)) continue;
           hidDevices.delete(key);
@@ -553,6 +564,20 @@
         }
         for (const i of list) {
           if (hidDevices.has(i.key)) continue;
+          // A bootloader that came up after requestDevice started (a unit
+          // restarting into it) gets its driver here, the moment it is seen.
+          if (app.os === 'windows' && !hidDriverReady.has(i.key)) {
+            if (hidDriverError) continue;
+            try {
+              const r = await driver.prepare(i.vendorId, i.productId);
+              if (!r.present) continue;
+              if (r.installed) continue;   // back on USB under WinUSB: listed afresh next time
+              hidDriverReady.add(i.key);
+            } catch (e) {
+              hidDriverError = Object.assign(failure(e, 'NotAllowedError'), { fatal: true });
+              continue;
+            }
+          }
           const d = await hidDeviceFor(i).catch(() => null);
           if (d) hidDevices.set(i.key, d);
         }
@@ -570,18 +595,22 @@
       return (await pollHid()).filter((d) => grantedHid.has(d));
     },
     async requestDevice({ filters = [], desktopAuto = 0 } = {}) {
-      // On Windows, WinUSB on each allowed device present that lacks it (a
-      // UAC prompt, once per PC); then the usb module, started the first
-      // time (on macOS: its administrator prompt). An error there is the
-      // page's to show.
+      // The usb module, started the first time (on macOS: its administrator
+      // prompt). On Windows each allowed device gets WinUSB as it is seen
+      // (pollHid: a UAC prompt, once per PC), also one that comes up while
+      // this waits. An error there is the page's to show.
       try {
-        if (app.os === 'windows') for (const { vendorId, productId } of app.usbIds) await driver.prepare(vendorId, productId);
         await usb.list();
       } catch (e) { throw failure(e, 'NotAllowedError'); }
       hidStarted = true;
-      const listHid = async () => (await pollHid())
-        .filter((d) => hidMatches(d, filters))
-        .map((d) => ({ id: d, label: d.productName || 'USB HID device', detail: `${hex4(d.vendorId)}:${hex4(d.productId)}`, value: d }));
+      hidDriverError = null;
+      const listHid = async () => {
+        const found = (await pollHid())
+          .filter((d) => hidMatches(d, filters))
+          .map((d) => ({ id: d, label: d.productName || 'USB HID device', detail: `${hex4(d.vendorId)}:${hex4(d.productId)}`, value: d }));
+        if (!found.length && hidDriverError) throw hidDriverError;
+        return found;
+      };
       const one = desktopAuto > 0 ? await waitForOne(listHid, desktopAuto) : 'several';
       const picked = one === 'several' ? await choose('Select the USB download gadget', listHid) : one?.value ?? null;
       if (!picked) return [];
