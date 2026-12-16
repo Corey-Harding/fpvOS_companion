@@ -462,7 +462,7 @@ test('a failed SteadyDigital preparation writes the HID trace into the log, befo
   const lines = [];
   d.productName = 'USB download gadget';
   await assert.rejects(prepareSteadyDigitalRecovery(d, { fetcher: async (url) => new Response(await fs.readFile(new URL('../assets/steadydigital-updater/browser-v1/' + new URL(url).pathname.split('/').pop(), import.meta.url))),
-    log: (m) => lines.push(m), readTimeout: 20 }), /No compatible P1 bootloader reply/);
+    log: (m) => lines.push(m), readTimeout: 20 }), /No compatible SteadyDigital bootloader reply/);
   assert.ok(lines.some((l) => /HID diagnostics/.test(l)), 'trace logged');
   assert.equal(d.writes.filter((w) => w.address !== d.layout.magic).length, 0);
 });

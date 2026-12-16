@@ -366,7 +366,7 @@ test('the device mode switch is offered from fpvOS 2026.10.beta4-45 on', async (
 
 test('every fpvOS board shows the version its updater reports, the same way', () => {
   const fpvosInfo = { 'ascent-air': { detail: 'normal mode', firmware: 'Ascent_H_Sky_18_21_10' },
-    'fpvos-ar9311': {}, 'fpvos-p1-air': {}, 'fpvos-p1-aio': {}, 'fpvos-steadydigital': {} };
+    'fpvos-ar9311': {}, 'fpvos-p1-air': {}, 'fpvos-p1-aio': {}, 'fpvos-steadydigital': {}, 'fpvos-draco': {} };
   for (const [id, info] of Object.entries(fpvosInfo)) {
     const { describe } = getProfile(id).meta;
     for (const sdk of ['2026.11.beta1', '2026.11.beta1+g304b4c79-dirty', '2026.10.beta4-109-ge60618d'])
@@ -411,10 +411,11 @@ test('an fpvOS install is said to run only when the unit says so', () => {
 // The way back to stock offered under Tools: a bank switch where the unit
 // keeps stock on its other bank (the updater's "stock" request), else Caddx's
 // update flashed here; none for boards whose updater has no stock step.
-test('stock return: bank switch on the P1 Air and SteadyDigital, the Lite on new enough fpvOS, a restore on the VRX', async () => {
+test('stock return: bank switch on the P1 Air, the AIO, SteadyDigital and Draco, the Lite on new enough fpvOS, a restore on the VRX', async () => {
   assert.equal(getProfile('fpvos-p1-air').meta.stockReturn, 'bank');
   assert.equal(getProfile('fpvos-p1-aio').meta.stockReturn, 'bank');
   assert.equal(getProfile('fpvos-steadydigital').meta.stockReturn, 'bank');
+  assert.equal(getProfile('fpvos-draco').meta.stockReturn, 'bank');
   // the Lite: its other bank's stock from fpvOS 2026.11.beta1 on, a reflash before
   const lite = getProfile('ascent-air').meta.stockReturn;
   for (const sdk of ['2026.11.beta1', '2026.11.beta1+g304b4c79', '2026.11.beta1+g304b4c79-dirty', '2026.11',

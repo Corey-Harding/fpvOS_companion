@@ -76,7 +76,7 @@ test('P1 installs once and verifies postboot hash; a VRX recovery identity never
   for (const opts of [{}, { lostEnd: true }, { wrongHash: true }, { cleanInfo: info }]) {
     const session = fakeSession(image, { unitInfo: p1Info, ...opts });
     const result = flashFirmware(session, FPVOS_P1_AIR, image, { info: p1Info });
-    if (opts.wrongHash || opts.cleanInfo) await assert.rejects(result, /SHA-256|identity/);
+    if (opts.wrongHash || opts.cleanInfo) await assert.rejects(result, /update mode|SHA-256|identity/);
     else assert.equal((await result).firmware, image.parsed.sha256);
     assert.equal(session.calls.filter((c) => c === CMD.FILE_START).length, opts.cleanInfo ? 0 : 1);
     assert.equal(session.calls.filter((c) => c === CMD.FILE_END).length, opts.cleanInfo ? 0 : 1);
@@ -232,12 +232,22 @@ test('fpvOS transfer requires installed state 4 and a matching postboot SHA; ver
   for (const opts of [{}, { lostEnd: true }, { state: 2 }, { state: -2 }, { wrongHash: true }]) {
     const session = fakeSession(image, opts);
     const promise = flashFirmware(session, FPVOS_AR9311, image, { info });
-    if (opts.state || opts.wrongHash) await assert.rejects(promise, /not installed|installation failed|SHA-256/);
+    if (opts.state || opts.wrongHash) await assert.rejects(promise, /not installed|installation failed|SHA-256|update mode/);
     else assert.equal((await promise).firmware, image.parsed.sha256);
     assert.equal(session.calls.filter((c) => c === CMD.FILE_DATA).length, Math.ceil(image.bytes.length / 128));
     assert.equal(session.calls.filter((c) => c === CMD.FILE_END).length, 1);
     if (opts.state) assert.equal(session.calls.filter((c) => c === CMD.REBOOT).length, 1);
   }
+});
+
+test('the verify stage names an update-mode reboot apart from an unverified package hash', async () => {
+  const image = await prepareFirmware(new File([bundle()], 'fpvos.fwu'));
+  // the package was written but never activated: the unit comes back in its update mode
+  await assert.rejects(flashFirmware(fakeSession(image, { wrongHash: true }), FPVOS_AR9311, image, { info }),
+    /rebooted into update mode/);
+  // the same mismatch on a unit that rebooted normally: the classic hash error
+  await assert.rejects(flashFirmware(fakeSession(image, { after: { ...info, detail: 'normal mode', firmware: '0'.repeat(64) } }), FPVOS_AR9311, image, { info }),
+    /SHA-256 was not verified/);
 });
 
 test('damaged replies, bad byte counts and wrong recovery identities never trigger installation', async () => {
@@ -384,7 +394,7 @@ test('P1 AIO installs once and verifies the postboot hash', async () => {
   for (const opts of [{}, { lostEnd: true }, { wrongHash: true }, { state: -1 }]) {
     const session = fakeSession(image, { unitInfo: aioInfo, ...opts });
     const result = flashFirmware(session, FPVOS_P1_AIO, image, { info: aioInfo });
-    if (opts.wrongHash || opts.state) await assert.rejects(result, /SHA-256|installation failed|not installed/);
+    if (opts.wrongHash || opts.state) await assert.rejects(result, /update mode|SHA-256|installation failed|not installed/);
     else assert.equal((await result).firmware, image.parsed.sha256);
     assert.equal(session.calls.filter((c) => c === CMD.FILE_START).length, 1);
   }
