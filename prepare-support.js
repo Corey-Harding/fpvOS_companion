@@ -40,7 +40,7 @@ export function browserPrepareSupport(userAgent = '', app = desktop()) {
 // .github/workflows/desktop.yml publishes it as the assets of a desktop-v<version>
 // release, under the file names below. The page names the release it was made
 // with, so the download never runs ahead of the page it opens.
-export const RECOVERY_APP_RELEASE = 'desktop-v1.2.1';
+export const RECOVERY_APP_RELEASE = 'desktop-v1.2.2';
 // Served from localhost (e.g. local testing over an SSH tunnel), take the apps
 // from ./recovery-app/ beside the page instead, so the download works without a
 // published release.
