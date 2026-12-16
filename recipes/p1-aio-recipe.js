@@ -352,7 +352,7 @@ export const P1_AIO_RECIPE = Object.freeze({
   id: 'p1-aio',
   // what Connect's device list shows in the app besides serial ports: the AIO
   // in its USB loader, which has none
-  usb: Object.freeze([Object.freeze({ ...LOADER_USB, label: 'A P1 in its USB loader (the P1 AIO\'s tools)' })]),
+  usb: Object.freeze([Object.freeze({ ...LOADER_USB, label: 'A unit in its USB bootloader (P1, P1 AIO, SteadyDigital)' })]),
   password: Object.freeze({ secret: SECRET, label: 'Stock\'s root password (BETAFPV\'s)' }),
   steps: Object.freeze([
     { id: 'check', label: 'Check the AIO', modules: { driver: 1, net: 1, ssh: 1 }, fwu: true, password: true },

@@ -54,6 +54,8 @@ jobs:
         run: node test/browser-check.mjs
       - name: Browser integration (a test catalog from a gist, GitHub faked)
         run: node test/gist-browser-check.mjs
+      - name: Browser integration (the desktop app, a unit in its bootloader)
+        run: node test/desktop-loader-check.mjs
       - name: Browser check screenshots
         # what the page showed when a step failed
         if: failure()

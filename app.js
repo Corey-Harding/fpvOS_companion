@@ -11,7 +11,7 @@
 import { LinkLostError, deviceModeOf, deviceModeRequest, CMD, rebootPayload } from './transports/ascent.js';
 import { WebSerialLink } from './transports/web-serial.js';
 import {
-  PROFILES, USB_FILTERS, CONNECT_FILTERS, getProfile, profileForUsb, profileForDevice, preparationsForUsb, leftInUpdateMode,
+  PROFILES, USB_FILTERS, CONNECT_FILTERS, getProfile, profileForUsb, profileForDevice, preparationsForUsb, preparationsForLoader, leftInUpdateMode,
 } from './devices/index.js';
 import { prepareFirmware, evaluateSelection, flashFirmware, installResult } from './flasher.js';
 import { formatBytes, fpvosNewer } from './devices/common.js';
@@ -178,8 +178,21 @@ async function connect() {
     return;   // chooser closed
   }
   if (port?.desktopUsb) {
-    const profile = getProfile(port.desktopUsb.profile);
-    await showRecipeUi({ profile, unit: null, ui: profile.meta.preparation.ui });
+    // A unit in its USB bootloader: every P1-family unit's has the same USB
+    // id, and which unit it is decides what is loaded into it and which fpvOS
+    // file goes on it (the P1 AIO's tools write its boot record), so the user
+    // says. A unit with a stock install goes on from loading the recovery.
+    const { vendorId, productId } = port.desktopUsb;
+    const aio = getProfile(port.desktopUsb.profile);
+    const options = [...preparationsForLoader(vendorId, productId),
+      { profile: aio, unit: null, ui: aio.meta.preparation.ui, recipe: true }];
+    const i = await chooseOne('Which unit is this?',
+      'Every unit in its USB bootloader looks the same over USB. Choose the one that is connected: '
+      + 'it decides what is loaded into it and which fpvOS file goes on it.', options.map((c) => c.ui.name));
+    const choice = options[i];
+    if (!choice) return;
+    if (choice.recipe) await showRecipeUi({ profile: choice.profile, unit: null, ui: choice.ui });
+    else showFlow({ profile: choice.profile, unit: choice.unit, ui: choice.ui }, null, { inLoader: true });
     return;
   }
   // A stock unit that must be prepared first (a P1 or SteadyDigital on its
@@ -549,11 +562,13 @@ const FLOW = Object.freeze([
 let preparationAbort = null;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function showFlow(choice, port) {
+// inLoader: the unit is already in its bootloader (picked as such on
+// Connect, in the app): no stock port, and the restart step is skipped.
+function showFlow(choice, port, { inLoader = false } = {}) {
   state.prepChoice = choice;
   state.recipe = null; state.recoveryApp = null;
-  state.flow = { choice, port, status: 'ready', result: null, steps: FLOW.map((s) => ({ ...s, state: 'todo', detail: '', frac: null, pick: null })) };
-  log(`${choice.ui.name} on stock: its install is ready to start`);
+  state.flow = { choice, port, inLoader, status: 'ready', result: null, steps: FLOW.map((s) => ({ ...s, state: 'todo', detail: '', frac: null, pick: null })) };
+  log(inLoader ? `${choice.ui.name} in its bootloader: its install is ready to start` : `${choice.ui.name} on stock: its install is ready to start`);
   render();
   window.scrollTo({ top: 0 });
 }
@@ -619,17 +634,20 @@ async function runFlow() {
     // the recovery's files first: a page updated since it was opened finds
     // them gone while the unit is still on stock
     const assets = await prep.loadAssets({ signal, unit });
-    setStep('restart', { detail: 'Asking stock to restart…' });
-    await prep.enterBootloader(f.port, { signal, log: (m, level) => {
-      log(m, level);
-      if (/not restarted yet/.test(m)) setStep('restart', { detail: 'Stock is still starting; asking again…' });
-    } });
-    done('restart');
+    if (f.inLoader) done('restart', 'Already in its bootloader');
+    else {
+      setStep('restart', { detail: 'Asking stock to restart…' });
+      await prep.enterBootloader(f.port, { signal, log: (m, level) => {
+        log(m, level);
+        if (/not restarted yet/.test(m)) setStep('restart', { detail: 'Stock is still starting; asking again…' });
+      } });
+      done('restart');
+    }
 
     begin('load', 'Waiting for the bootloader…');
-    const [device] = await flowDevice('load', (auto) => navigator.hid.requestDevice({ filters: [prep.hidFilter], ...(auto ? { desktopAuto: 60000 } : {}) }),
+    const [device] = await flowDevice('load', (auto) => navigator.hid.requestDevice({ filters: [prep.hidFilter], ...(auto ? { desktopAuto: 120000 } : {}) }),
       `Select the ${ui.serialName ?? ui.name} (USB download gadget)`, signal);
-    if (!device) throw Object.assign(new Error('The bootloader did not appear on USB within a minute.'), { name: 'NotFoundError' });
+    if (!device) throw Object.assign(new Error('The bootloader did not appear on USB within two minutes.'), { name: 'NotFoundError' });
     await prep.loadRecovery(device, { stockVersion: prep.stockVersion, unit, assets, signal, log,
       progress: (text, frac) => setStep('load', { detail: text, frac: frac ?? flowStep('load').frac }) });
     done('load');

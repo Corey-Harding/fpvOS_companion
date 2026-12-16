@@ -23,10 +23,12 @@ const loaderInfo = (key) => ({
 // A Windows PC: the bootloader appears after `appearAfter` usb_list calls,
 // under the system's HID driver; driver_prepare switches it to WinUSB (or
 // fails, as a declined UAC prompt does).
-function windowsPc({ appearAfter = 0, refuse = false, winusb = false } = {}) {
+// `backAfterMs`: after the install the device is off USB that long, as
+// Windows sets it up again under WinUSB.
+function windowsPc({ appearAfter = 0, refuse = false, winusb = false, backAfterMs = 0 } = {}) {
   const calls = [];
-  let lists = 0, driver = winusb ? 'WinUSB' : 'HidUsb';
-  const present = () => lists > appearAfter;
+  let lists = 0, driver = winusb ? 'WinUSB' : 'HidUsb', installedAt = 0;
+  const present = () => lists > appearAfter && Date.now() >= installedAt + backAfterMs;
   const invoke = async (cmd, args = {}) => {
     calls.push({ cmd, args, driver, present: present() });
     switch (cmd) {
@@ -36,6 +38,7 @@ function windowsPc({ appearAfter = 0, refuse = false, winusb = false } = {}) {
         if (driver === 'WinUSB') return { installed: false, present: true };
         if (refuse) throw 'The driver was not installed: the administrator prompt was declined.';
         driver = 'WinUSB';
+        installedAt = Date.now();
         return { installed: true, present: true };
       case 'usb_open': return 7;
       case 'usb_control_in': return DESCRIPTOR;
@@ -97,4 +100,12 @@ test('a declined driver prompt ends the wait with its error, asked once', async 
   assert.ok(Date.now() - started < 10000, 'it waited out the whole minute');
   assert.equal(pc.calls.filter((c) => c.cmd === 'driver_prepare' && c.present).length, 1);
   assert.equal(pc.calls.filter((c) => c.cmd === 'usb_open').length, 0);
+});
+
+test('a bootloader that is still coming back after its driver install is waited for, past the wait asked for', async () => {
+  const pc = windowsPc({ appearAfter: 1, backAfterMs: 3000 });
+  const page = loadShim(pc);
+  const devices = await page.navigator.hid.requestDevice({ filters: [FILTER], desktopAuto: 1500 });
+  assert.equal(devices.length, 1);
+  assert.ok(pc.calls.filter((c) => c.cmd === 'usb_open').every((c) => c.driver === 'WinUSB'));
 });

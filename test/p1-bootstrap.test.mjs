@@ -152,6 +152,42 @@ test('stock that never restarts: a bounded number of requests, then advice', asy
   await assert.rejects(enterP1Bootloader(port, { everyMs: 10, tries: 4 }), /did not restart after 4 requests.*fully started/);
   assert.equal(port.sent.length, 4);
 });
+// Windows in the desktop app: a removed COM port's reading only times out, so
+// the unit leaving USB is the port's disconnect event (or a write that fails).
+function windowsStockPort({ leaves = 'event' } = {}) {
+  const sent = [];
+  const port = Object.assign(new EventTarget(), { sent,
+    getInfo: () => ({ usbVendorId: 0x1d6b, usbProductId: 0x0101 }),
+    open: async function () {
+      this.readable = new ReadableStream({ start: () => {} });   // never ends
+      this.writable = new WritableStream({ write: (b) => {
+        if (leaves === 'write' && sent.length >= 1) throw new Error('The semaphore timeout period has expired.');
+        sent.push(Buffer.from(b).toString('hex'));
+        if (leaves === 'event') setTimeout(() => { const e = new Event('disconnect'); Object.defineProperty(e, 'target', { value: port }); port.dispatchEvent(e); }, 5);
+      } });
+    },
+    close: async () => {} });
+  return port;
+}
+test('Windows: the port leaving the system is the unit restarting, its reading still open', async () => {
+  const port = windowsStockPort();
+  await enterP1Bootloader(port, { everyMs: 200, tries: 3 });
+  assert.deepEqual(port.sent, ['aa05001d0000ccebaa']);
+});
+test('Windows: a write failing after the first request is the unit restarting', async () => {
+  const port = windowsStockPort({ leaves: 'write' }), log = [];
+  await enterP1Bootloader(port, { everyMs: 20, tries: 3, log: (l) => log.push(l) });
+  assert.deepEqual(port.sent, ['aa05001d0000ccebaa']);
+  assert.ok(log.some((l) => /stopped taking writes.*restarting/.test(l)));
+});
+test('a first request that cannot be written is still an error', async () => {
+  const port = windowsStockPort({ leaves: 'write' });
+  port.open = async function () {
+    this.readable = new ReadableStream({ start: () => {} });
+    this.writable = new WritableStream({ write: () => { throw new Error('Access is denied.'); } });
+  };
+  await assert.rejects(enterP1Bootloader(port, { everyMs: 20, tries: 3 }), /Access is denied/);
+});
 test('wrong HID interface is rejected before opening or modifying RAM', async () => {
   const d = new FakeHid(); d.collections = [];
   await assert.rejects(new P1HidRecovery(d).open(), /supported bootloader/);

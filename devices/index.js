@@ -29,6 +29,14 @@ export const preparationsForUsb = (info) => PROFILES.filter((p) => p.meta.prepar
   .flatMap((profile) => (profile.meta.preparation.units
     ? profile.meta.preparation.units.map((u) => ({ profile, unit: u.id, ui: u.ui }))
     : [{ profile, unit: null, ui: profile.meta.preparation.ui }]));
+// The units whose stock install loads fpvOS's recovery through a bootloader
+// with this USB id: a unit already in that bootloader (every P1-family unit's
+// is 1d6b:0100) could be any of them, so the user says which.
+export const preparationsForLoader = (vendorId, productId) => PROFILES.filter((p) => p.meta.preparation?.hidFilter
+  && p.meta.preparation.hidFilter.vendorId === vendorId && p.meta.preparation.hidFilter.productId === productId)
+  .flatMap((profile) => (profile.meta.preparation.units
+    ? profile.meta.preparation.units.map((u) => ({ profile, unit: u.id, ui: u.ui }))
+    : [{ profile, unit: null, ui: profile.meta.preparation.ui }]));
 export const getProfile = (id) => PROFILES.find((p) => p.meta.id === id) ?? null;
 // A .fwu filename cannot identify a board; only its header can.
 export const profileForFileName = (name) => {

@@ -88,11 +88,15 @@ function deadline(promise, ms, message) {
 // is up before the firmware listens on it, so a packet sent early is ignored:
 // where the port can be watched, the packet is sent again every few seconds
 // until the unit drops off USB to restart (it then comes back as the loader).
+// Dropping off USB is the port's reading ending, or the port leaving the
+// system (its disconnect event): on Windows the desktop app's reading of a
+// removed COM port only times out, so the event is what tells it there. A
+// write that fails after the first one went through is the port gone too.
 const RESTART = Uint8Array.of(0xaa, 5, 0, 0x1d, 0, 0, 0xcc, 0xeb, 0xaa);
 export async function enterStockBootloader(port, usb, label, { signal, log = () => {}, tries = 6, everyMs = 4000 } = {}) {
   const info = port.getInfo();
   if (info.usbVendorId !== usb.usbVendorId || info.usbProductId !== usb.usbProductId) throw new Error(`Select the stock ${label} Sirius serial port.`);
-  let writer, reader;
+  let writer, reader, removeDisconnect = null;
   try {
     cancelled(signal);
     await port.open({ baudRate: 115200 });
@@ -101,11 +105,25 @@ export async function enterStockBootloader(port, usb, label, { signal, log = () 
     let gone = null;
     if (port.readable) {
       reader = port.readable.getReader();
-      gone = (async () => { try { while (!(await reader.read()).done); } catch { /* lost: restarting */ } return true; })();
+      const readingEnds = (async () => { try { while (!(await reader.read()).done); } catch { /* lost: restarting */ } return true; })();
+      const serial = globalThis.navigator?.serial;
+      const leaves = new Promise((resolve) => {
+        const off = (e) => { if (e?.target === port || e?.port === port) { removeDisconnect(); resolve(true); } };
+        removeDisconnect = () => { port.removeEventListener?.('disconnect', off); serial?.removeEventListener?.('disconnect', off); };
+        port.addEventListener?.('disconnect', off);
+        serial?.addEventListener?.('disconnect', off);
+      });
+      gone = Promise.race([readingEnds, leaves]);
     }
     for (let attempt = 1; ; attempt++) {
       cancelled(signal);
-      await deadline(writer.write(RESTART), 5000, `Stock ${label} did not accept the reboot command.`);
+      try {
+        await deadline(writer.write(RESTART), 5000, `Stock ${label} did not accept the reboot command.`);
+      } catch (e) {
+        if (attempt === 1) throw e;
+        log(`stock ${label}'s port stopped taking writes after ${attempt - 1} restart request(s): it is restarting`);
+        return;
+      }
       if (!gone) return;   // a port that cannot be watched: sent once, as before
       if (await Promise.race([gone, sleep(everyMs).then(() => false)])) {
         if (attempt > 1) log(`stock ${label} restarted after ${attempt} restart requests`);
@@ -117,6 +135,7 @@ export async function enterStockBootloader(port, usb, label, { signal, log = () 
       log(`stock ${label} has not restarted yet (it may still be starting); sending the restart request again (${attempt + 1})`, 'debug');
     }
   } finally {
+    removeDisconnect?.();
     try { await reader?.cancel(); } catch { /* lost */ }
     reader?.releaseLock?.();
     writer?.releaseLock();

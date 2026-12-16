@@ -230,12 +230,14 @@
   // no chooser, once exactly one matches; several open the chooser; none
   // within `ms` is the chooser closed with nothing (NotFoundError). An error
   // marked `fatal` (Windows refused the driver) ends the wait with it.
-  async function waitForOne(items, ms) {
+  // `later()` may push the end out (a device that just got its driver is
+  // still coming back on USB).
+  async function waitForOne(items, ms, later = () => 0) {
     const until = Date.now() + ms;
     for (;;) {
       const found = await items().catch((e) => { if (e?.fatal) throw e; return []; });
       if (found.length) return found.length === 1 ? found[0] : 'several';
-      if (Date.now() >= until) return null;
+      if (Date.now() >= Math.max(until, later())) return null;
       await new Promise((r) => setTimeout(r, 500));
     }
   }
@@ -433,6 +435,11 @@
   // declined), which stops the asking until the next requestDevice.
   const hidDriverReady = new Set();
   let hidDriverError = null;
+  // When WinUSB last went on a device: Windows then sets it up again, which
+  // takes a while the first time, so a wait for it runs at least this long
+  // after.
+  let hidDriverInstalled = 0;
+  const DRIVER_SETTLE_MS = 45000;
 
   // A device's HID interface: its number, interrupt IN (and its size) and
   // OUT endpoints. No OUT endpoint: reports go as SET_REPORT requests.
@@ -571,7 +578,7 @@
             try {
               const r = await driver.prepare(i.vendorId, i.productId);
               if (!r.present) continue;
-              if (r.installed) continue;   // back on USB under WinUSB: listed afresh next time
+              if (r.installed) { hidDriverInstalled = Date.now(); continue; }   // back on USB under WinUSB: listed afresh next time
               hidDriverReady.add(i.key);
             } catch (e) {
               hidDriverError = Object.assign(failure(e, 'NotAllowedError'), { fatal: true });
@@ -611,7 +618,7 @@
         if (!found.length && hidDriverError) throw hidDriverError;
         return found;
       };
-      const one = desktopAuto > 0 ? await waitForOne(listHid, desktopAuto) : 'several';
+      const one = desktopAuto > 0 ? await waitForOne(listHid, desktopAuto, () => hidDriverInstalled && hidDriverInstalled + DRIVER_SETTLE_MS) : 'several';
       const picked = one === 'several' ? await choose('Select the USB download gadget', listHid) : one?.value ?? null;
       if (!picked) return [];
       grantedHid.add(picked);
