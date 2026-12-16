@@ -397,3 +397,36 @@ test('a built P1 AIO bundle passes the page checks', { skip: !process.env.FPVOS_
   assert.equal(image.parsed.profileId, 'fpvos-p1-aio');
   assert.deepEqual(image.parsed.errors, []);
 });
+
+// A unit just booted answers late: the first answer of a P1 Air after an
+// install came ~4 s after the ask, once the asker had given up and the port
+// had been opened again (Windows, 12-16). That answer is the unit's identity.
+test('a late answer to an earlier FIND_DEVICE answers the next one', async () => {
+  const sent = [];
+  const link = { write: async (b) => { sent.push(new DataView(b.buffer, b.byteOffset).getUint32(24, true)); } };
+  const logs = [];
+  const session = new Session(link, (m) => logs.push(m), FPVOS_AR9311.transport);
+  await assert.rejects(session.deviceInfo({ timeoutMs: 50 }), TimeoutError);
+  const late = sent[0];
+  const next = session.deviceInfo({ timeoutMs: 3000 });
+  await new Promise((r) => setTimeout(r, 20));
+  const payload = new Uint8Array(512); new TextEncoder().encodeInto('fpvOS updater', payload.subarray(36));
+  link.onBytes(encodeFrame({ cmd: CMD.FIND_DEVICE, seq: late, type: 2, payload }));
+  assert.equal((await next).name, 'fpvOS updater');
+  assert.ok(!logs.some((m) => /ignored FIND_DEVICE/.test(m)), logs.join('\n'));
+  // Another command's late answer is still not taken for it.
+  const third = session.deviceInfo({ timeoutMs: 100 });
+  link.onBytes(encodeFrame({ cmd: CMD.FILE_DATA, seq: late, type: 2 }));
+  link.onBytes(encodeFrame({ cmd: CMD.FIND_DEVICE, seq: 999999, type: 2, payload }));
+  await assert.rejects(third, TimeoutError);
+});
+
+test('after the restart the reconnect waits 10 s for each port to answer', async () => {
+  const asked = [];
+  const ctx = { profile: FPVOS_P1_AIR, image: { parsed: { kind: 0, sha256: 'abc' } }, runtime: {}, step() {},
+    session: { request: async () => ({ crcOk: true, payload: Buffer.alloc(68) }), reset() {}, attach() {},
+      link: { closed: Promise.resolve(), reopen: async ({ acceptDevice }) => { await acceptDevice(); } },
+      deviceInfo: async (o) => { asked.push(o.timeoutMs); return { name: 'x' }; } } };
+  await assert.rejects(FPVOS_REBOOT_VERIFY(ctx));
+  assert.equal(asked[0], 10000);
+});

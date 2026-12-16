@@ -305,6 +305,7 @@ export class Session {
     this.parser = new FrameParser();
     this.seq = 1;
     this.waiters = new Set();
+    this.askedFind = new Set();   // the seqs of the FIND_DEVICEs sent (the last 64)
     this.crcWarned = false;
     this.attach(link);
   }
@@ -360,17 +361,22 @@ export class Session {
     };
   }
 
-  // retryMs 0 = send once and wait the whole timeout.
+  // retryMs 0 = send once and wait the whole timeout. also(frame): a reply
+  // to another seq that answers this request too.
   async request(cmd, payload = EMPTY, { expect = cmd, timeoutMs = this.settings.timeouts.request,
-    retryMs = this.settings.timeouts.retry } = {}) {
+    retryMs = this.settings.timeouts.retry, also = null } = {}) {
     const seqs = new Set();
-    const waiter = this.#waiter((f) => seqs.has(f.seq) && (f.cmd === expect || f.cmd === CMD.UNKNOWN));
+    const waiter = this.#waiter((f) => (seqs.has(f.seq) || also?.(f)) && (f.cmd === expect || f.cmd === CMD.UNKNOWN));
     const deadline = Date.now() + timeoutMs;
     try {
       for (let attempt = 0; ; attempt++) {
         const seq = this.seq;
         this.seq = (this.seq + 1) >>> 0;
         seqs.add(seq);
+        if (cmd === CMD.FIND_DEVICE) {
+          this.askedFind.add(seq);
+          if (this.askedFind.size > 64) this.askedFind.delete(this.askedFind.values().next().value);
+        }
         if (attempt > 0) this.log(`no reply to ${cmdName(cmd)}, sending it again (${attempt})`, 'warn');
         try {
           await this.link.write(encodeFrame({ cmd, seq, retry: attempt, payload }));
@@ -392,8 +398,14 @@ export class Session {
     }
   }
 
+  // An answer to an earlier FIND_DEVICE of this session counts: the unit's
+  // identity is the same, and one that has just booted can answer after its
+  // asker gave up (a P1 Air after an install, ~4 s; its answer then came on
+  // the next port opening and was ignored). Who it is gets checked by the
+  // caller, as for any answer.
   async deviceInfo({ timeoutMs = 6000 } = {}) {
-    const f = await this.request(CMD.FIND_DEVICE, EMPTY, { timeoutMs, retryMs: 1500 });
+    const f = await this.request(CMD.FIND_DEVICE, EMPTY, { timeoutMs, retryMs: 1500,
+      also: (r) => r.cmd === CMD.FIND_DEVICE && this.askedFind.has(r.seq) });
     return parseDeviceInfo(f.payload);
   }
 }

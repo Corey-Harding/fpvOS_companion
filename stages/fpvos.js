@@ -15,6 +15,8 @@ async function control(ctx, cmd, payload) {
   return detail;
 }
 
+export const RECONNECT_ASK_MS = 10000;
+
 async function reconnect(ctx, usb = ctx.profile.meta.usb, matches = ctx.profile.meta.identity.matches) {
   const { session, profile } = ctx;
   await withTimeout(session.link.closed, profile.transport.timeouts.reboot, 'fpvOS did not disconnect for reboot.');
@@ -23,7 +25,9 @@ async function reconnect(ctx, usb = ctx.profile.meta.usb, matches = ctx.profile.
     acceptDevice: async () => {
       session.reset();
       session.attach(session.link);
-      return matches(await session.deviceInfo({ timeoutMs: 3000 }));
+      // 10 s: a unit just booted can take ~4 s to answer, and a shorter wait
+      // closed the port before it did, again and again (a P1 Air, Windows).
+      return matches(await session.deviceInfo({ timeoutMs: RECONNECT_ASK_MS }));
     },
     acceptPort: (info) => usb.some((u) => u.usbVendorId === info.usbVendorId && u.usbProductId === info.usbProductId) });
   session.attach(session.link);
