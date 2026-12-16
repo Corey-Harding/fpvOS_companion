@@ -31,6 +31,14 @@ def version_site(site, revision):
         shutil.copytree(folder, destination / folder.name,
                         ignore=shutil.ignore_patterns('wasm', 'hevc-wasm') if folder.name == 'export' else None)
     html = html.replace(entry, f'<script type="module" src="{prefix}/app.js"></script>')
+    # The desktop app's shim, from the same revision: at its root address the
+    # HTTP cache could keep an older one under a newer page.
+    shim = '<script src="desktop-shim.js"></script>'
+    if html.count(shim) == 1:
+        html = html.replace(shim, f'<script src="{prefix}/desktop-shim.js"></script>')
+    # The page's check that it is the deployed release (a cached copy reloads).
+    if html.count("'%SITE_REVISION%'") == 1:
+        html = html.replace("'%SITE_REVISION%'", f"'{revision}'")
     # Export (export/): its module and styles, from the same revision.
     for unversioned in ('<script type="module" src="export/export-view.js"></script>',
                         '<link rel="stylesheet" href="export/export.css">'):

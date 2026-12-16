@@ -435,6 +435,23 @@ const thumbs = {
 };
 
 // The page's own confirmation (app.js's #ask dialog), or the browser's.
+// A dialog's answer: its returnValue the moment it closes (call it right after
+// showModal). Not its close event: that comes a moment later, so one from an
+// earlier showing can arrive once the dialog is open again (a question asked
+// right after another was answered) and be taken for this one's answer, and
+// this one's answer then goes nowhere. The open attribute's removal is seen
+// before anything else runs.
+function dialogAnswer(d) {
+  return new Promise((resolve) => {
+    const seen = new MutationObserver(() => {
+      if (d.open) return;
+      seen.disconnect();
+      resolve(d.returnValue);
+    });
+    seen.observe(d, { attributes: true, attributeFilter: ['open'] });
+  });
+}
+
 function confirmIt(title, text, okLabel) {
   const d = document.getElementById('ask');
   if (!d?.showModal) return Promise.resolve(window.confirm(text));
@@ -443,7 +460,7 @@ function confirmIt(title, text, okLabel) {
   $('ask-ok').textContent = okLabel;
   d.returnValue = '';
   d.showModal();
-  return new Promise((resolve) => d.addEventListener('close', () => resolve(d.returnValue === 'ok'), { once: true }));
+  return dialogAnswer(d).then((v) => v === 'ok');
 }
 
 // Recordings deleted from the receiver's card, after one confirmation, one

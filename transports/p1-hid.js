@@ -92,8 +92,10 @@ function deadline(promise, ms, message) {
 // system (its disconnect event): on Windows the desktop app's reading of a
 // removed COM port only times out, so the event is what tells it there. A
 // write that fails after the first one went through is the port gone too.
+// How long a port whose restart request failed or hung gets to leave USB.
+const LEAVE_MS = 6000;
 const RESTART = Uint8Array.of(0xaa, 5, 0, 0x1d, 0, 0, 0xcc, 0xeb, 0xaa);
-export async function enterStockBootloader(port, usb, label, { signal, log = () => {}, tries = 6, everyMs = 4000 } = {}) {
+export async function enterStockBootloader(port, usb, label, { signal, log = () => {}, tries = 6, everyMs = 4000, leaveMs = LEAVE_MS } = {}) {
   const info = port.getInfo();
   if (info.usbVendorId !== usb.usbVendorId || info.usbProductId !== usb.usbProductId) throw new Error(`Select the stock ${label} Sirius serial port.`);
   let writer, reader, removeDisconnect = null;
@@ -117,14 +119,26 @@ export async function enterStockBootloader(port, usb, label, { signal, log = () 
     }
     for (let attempt = 1; ; attempt++) {
       cancelled(signal);
-      try {
-        await deadline(writer.write(RESTART), 5000, `Stock ${label} did not accept the reboot command.`);
-      } catch (e) {
-        if (attempt === 1) throw e;
+      const sent = deadline(writer.write(RESTART), 5000, `Stock ${label} did not accept the reboot command.`);
+      if (!gone) { await sent; return; }   // a port that cannot be watched: sent once, as before
+      // A unit that took the request drops off USB at once, and on Windows the
+      // write itself can then hang or fail: the port leaving is the answer,
+      // whatever became of the write.
+      const wrote = await Promise.race([sent.then(() => null, (e) => e), gone.then(() => 'gone')]);
+      if (wrote === 'gone') {
+        log(`stock ${label} left USB to restart`);
+        return;
+      }
+      if (wrote) {
+        // the write failed or hung: the unit may be leaving all the same
+        if (await Promise.race([gone, sleep(leaveMs).then(() => false)])) {
+          log(`stock ${label} left USB to restart (its restart request's write ${/did not accept/.test(wrote.message) ? 'never completed' : `failed: ${wrote.message}`})`);
+          return;
+        }
+        if (attempt === 1) throw wrote;
         log(`stock ${label}'s port stopped taking writes after ${attempt - 1} restart request(s): it is restarting`);
         return;
       }
-      if (!gone) return;   // a port that cannot be watched: sent once, as before
       if (await Promise.race([gone, sleep(everyMs).then(() => false)])) {
         if (attempt > 1) log(`stock ${label} restarted after ${attempt} restart requests`);
         return;

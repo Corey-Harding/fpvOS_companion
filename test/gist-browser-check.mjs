@@ -187,6 +187,29 @@ try {
   await until("document.querySelector('#gist-banner').hidden", 5000, 'forgotten');
   await check("localStorage.getItem('fpvos-test-gist') === null", 'still remembered after going back');
 
+  console.log('--- a stock P1 on a test catalog, off Linux: the app opens it (Windows: a link under the button; macOS: the command)');
+  const hostUa = await js('navigator.userAgent');
+  for (const [os, ua] of [['Windows', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36'],
+    ['macOS', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36']]) {
+    await cdp('Emulation.setUserAgentOverride', { userAgent: ua });
+    await cdp('Page.navigate', { url: `${base}?gist=${ID}&device=p1stock` });
+    await until("document.readyState === 'complete' && document.querySelector('#gist-banner').dataset.state === 'ok' && !document.querySelector('#connect').hidden", 10000, `${os}: stock page on the gist`);
+    await js("document.querySelector('#connect').click()");
+    await until("document.querySelector('#unit-choice').open", 5000, `${os}: which stock P1`);
+    await js("[...document.querySelectorAll('#unit-choice-options button')].find((b) => b.textContent === 'BETAFPV P1 Air').click()");
+    await until("document.querySelector('#recovery-app').open && !document.querySelector('#recovery-app').hidden", 5000, `${os}: app panel`);
+    if (os === 'Windows') {
+      await check(`!document.querySelector('#recovery-gist').hidden && document.querySelector('#recovery-gist-link').getAttribute('href') === 'fpvos-companion://gist/${ID}' && document.querySelector('#recovery-gist-link').textContent === 'fpvos-companion://gist/${ID}'`, 'Windows: no link to open the gist in the app');
+      await check("document.querySelector('#recovery-download').compareDocumentPosition(document.querySelector('#recovery-gist')) & Node.DOCUMENT_POSITION_FOLLOWING", 'Windows: the gist link is not under the download button');
+      await shot('gist-windows-app');
+    } else {
+      await check(`document.querySelector('#recovery-command').textContent.endsWith('open "$D/fpvOS Companion.app" --args --gist ${ID}')`, `macOS: the command does not open the gist: ${await text('#recovery-command')}`);
+      await check("document.querySelector('#recovery-gist').hidden", 'macOS: the Windows link shown');
+      await shot('gist-macos-app');
+    }
+  }
+  await cdp('Emulation.setUserAgentOverride', { userAgent: hostUa });
+
   console.log('--- a ?gist= that is no gist, and one GitHub does not have');
   await open('?gist=oops');
   await until("document.querySelector('#gist-banner').dataset.state === 'error'", 5000, 'bad id banner');

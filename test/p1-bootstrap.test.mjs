@@ -154,7 +154,9 @@ test('stock that never restarts: a bounded number of requests, then advice', asy
 });
 // Windows in the desktop app: a removed COM port's reading only times out, so
 // the unit leaving USB is the port's disconnect event (or a write that fails).
-function windowsStockPort({ leaves = 'event' } = {}) {
+// write: 'ok', 'hangs' (never completes) or 'fails' (at once); leaves: the
+// port's disconnect event that long after the first request, or never.
+function windowsStockPort({ leaves = 'event', write = 'ok', leaveAfterMs = 5, failAfter = Infinity } = {}) {
   const sent = [];
   const port = Object.assign(new EventTarget(), { sent,
     getInfo: () => ({ usbVendorId: 0x1d6b, usbProductId: 0x0101 }),
@@ -162,8 +164,11 @@ function windowsStockPort({ leaves = 'event' } = {}) {
       this.readable = new ReadableStream({ start: () => {} });   // never ends
       this.writable = new WritableStream({ write: (b) => {
         if (leaves === 'write' && sent.length >= 1) throw new Error('The semaphore timeout period has expired.');
+        if (sent.length >= failAfter) throw new Error('The semaphore timeout period has expired.');
         sent.push(Buffer.from(b).toString('hex'));
-        if (leaves === 'event') setTimeout(() => { const e = new Event('disconnect'); Object.defineProperty(e, 'target', { value: port }); port.dispatchEvent(e); }, 5);
+        if (leaves === 'event' && sent.length === 1) setTimeout(() => { const e = new Event('disconnect'); Object.defineProperty(e, 'target', { value: port }); port.dispatchEvent(e); }, leaveAfterMs);
+        if (write === 'hangs') return new Promise(() => {});
+        if (write === 'fails') throw new Error('A device attached to the system is not functioning.');
       } });
     },
     close: async () => {} });
@@ -179,6 +184,23 @@ test('Windows: a write failing after the first request is the unit restarting', 
   await enterP1Bootloader(port, { everyMs: 20, tries: 3, log: (l) => log.push(l) });
   assert.deepEqual(port.sent, ['aa05001d0000ccebaa']);
   assert.ok(log.some((l) => /stopped taking writes.*restarting/.test(l)));
+});
+test('Windows: a first request whose write hangs, the unit leaving USB, is the restart', async () => {
+  const port = windowsStockPort({ write: 'hangs', leaveAfterMs: 1500 }), log = [];
+  const started = Date.now();
+  await enterP1Bootloader(port, { everyMs: 4000, tries: 3, log: (l) => log.push(l) });
+  assert.ok(Date.now() - started < 4000, 'it waited for the write to time out');
+  assert.deepEqual(port.sent, ['aa05001d0000ccebaa']);
+  assert.ok(log.some((l) => /left USB to restart/.test(l)));
+});
+test('Windows: a first request whose write fails, the unit leaving USB just after, is the restart', async () => {
+  const port = windowsStockPort({ write: 'fails', leaveAfterMs: 800 }), log = [];
+  await enterP1Bootloader(port, { everyMs: 4000, tries: 3, leaveMs: 3000, log: (l) => log.push(l) });
+  assert.ok(log.some((l) => /left USB to restart.*failed: A device attached/.test(l)));
+});
+test('a first request whose write fails, the unit staying on USB, is an error', async () => {
+  const port = windowsStockPort({ write: 'fails', leaves: 'never' });
+  await assert.rejects(enterP1Bootloader(port, { everyMs: 4000, tries: 3, leaveMs: 300 }), /A device attached/);
 });
 test('a first request that cannot be written is still an error', async () => {
   const port = windowsStockPort({ leaves: 'write' });

@@ -206,11 +206,13 @@ async function p1StockDetection() {
   await until("document.readyState === 'complete' && !document.querySelector('#connect').hidden", 10000, 'stock page again');
   await js("document.querySelector('#connect').click()");
   await until("document.querySelector('#unit-choice').open", 3000, 'which stock P1 (cancel)');
-  await js("document.querySelector('#unit-choice button[value=cancel]').click()");
-  await until("!document.querySelector('#unit-choice').open", 3000, 'choice closed');
-  if (await js("document.querySelector('#ask').open || !document.querySelector('#flow').hidden || Array.isArray(window.__fake.p1RebootRaw)")) fail.push('a cancelled choice still opened the card');
-  await js("document.querySelector('#connect').click()");
+  // Cancel, and Connect again at once: the cancelled question's close event
+  // comes a moment after it closed, and must not answer the next question
+  await js("document.querySelector('#unit-choice button[value=cancel]').click(); document.querySelector('#connect').click()");
   await until("document.querySelector('#unit-choice').open", 3000, 'which stock P1 (ground)');
+  await new Promise((r) => setTimeout(r, 200));   // the cancelled question's close event delivered
+  if (!await js("document.querySelector('#unit-choice').open")) fail.push('the question asked again closed by itself (the cancelled one\'s close event answered it)');
+  if (await js("document.querySelector('#ask').open || !document.querySelector('#flow').hidden || Array.isArray(window.__fake.p1RebootRaw)")) fail.push('a cancelled choice still opened the card');
   await js("[...document.querySelectorAll('#unit-choice-options button')].find((b) => /P1 HD VRX/.test(b.textContent)).click()");
   await until("!document.querySelector('#flow-list').hidden", 3000, 'ground unit card');
   if (!await js("/P1 HD VRX \\(Standard or Nano\\)/.test(document.querySelector('#flow-title').textContent)")) fail.push('card does not name the ground unit');

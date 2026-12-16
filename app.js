@@ -366,6 +366,9 @@ function setUnitStatus(kind, text) {
 // bootloader work the browser can't, and the install; Connect afterwards for
 // updates, Tools and Configuration.
 let recoveryWhy = null;   // the panel's own reason, kept while a unit shows its own
+// The test catalog this page is on (?gist=), as the app's --gist takes it.
+const pageGist = () => (state.gist?.ref && !state.gist.error ? refText(state.gist.ref) : null);
+
 async function showRecoveryAppUi(choice, dl, port) {
   const { ui } = choice;
   // The app takes the unit from here: let go of every port this page holds -
@@ -388,6 +391,11 @@ async function showRecoveryAppUi(choice, dl, port) {
   $('recovery-first-run').textContent = dl.firstRun;
   $('recovery-download').textContent = dl.label;
   $('recovery-download').onclick = () => { window.location.href = recoveryAppUrl(dl.file); };
+  // On Windows the app (setup.exe, or the zip's once started) knows its
+  // fpvos-companion:// links: a test catalog's link opens it in the app.
+  const gistLink = dl.os === 'Windows' && pageGist() ? `fpvos-companion://gist/${pageGist()}` : null;
+  $('recovery-gist').hidden = !gistLink;
+  if (gistLink) { $('recovery-gist-link').href = gistLink; $('recovery-gist-link').textContent = gistLink; }
   // macOS: the Terminal command is the main path (no Gatekeeper prompts); the
   // plain download stays as a quieter alternative.
   $('recovery-terminal').hidden = !dl.terminal;
@@ -521,7 +529,7 @@ async function beginPreparation(port, choice) {
   // app's download on every system it is built for, else why not.
   if (recipeFor(choice.profile)) { await showRecipeUi(choice, port); return; }
   if (choice.profile.meta.preparation.companion) {
-    const dl = recoveryAppDownload(navigator.userAgent);
+    const dl = recoveryAppDownload(navigator.userAgent, { gist: pageGist() });
     if (dl) { await showRecoveryAppUi(choice, dl, port); return; }
     await ask('Use the fpvOS Companion app', ui.noCompanion);
     return;
@@ -534,7 +542,7 @@ async function beginPreparation(port, choice) {
     // macOS/Windows: the browser can't drive the bootloader. Offer the native
     // recovery app, which boots the unit into fpvOS recovery mode; the user
     // then returns here and Connects to the recovery serial to install.
-    const dl = recoveryAppDownload(navigator.userAgent);
+    const dl = recoveryAppDownload(navigator.userAgent, { gist: pageGist() });
     if (dl) { await showRecoveryAppUi(choice, dl, port); return; }
     // No build for this OS (e.g. Android): explain the Linux/ChromeOS path.
     await ask('Use Linux or ChromeOS for this step', osSupport.message);
@@ -1715,6 +1723,23 @@ async function switchToStock() {
   render();
 }
 
+// A dialog's answer: its returnValue the moment it closes (call it right after
+// showModal). Not its close event: that comes a moment later, so one from an
+// earlier showing can arrive once the dialog is open again (a question asked
+// right after another was answered) and be taken for this one's answer, and
+// this one's answer then goes nowhere. The open attribute's removal is seen
+// before anything else runs.
+function dialogAnswer(d) {
+  return new Promise((resolve) => {
+    const seen = new MutationObserver(() => {
+      if (d.open) return;
+      seen.disconnect();
+      resolve(d.returnValue);
+    });
+    seen.observe(d, { attributes: true, attributeFilter: ['open'] });
+  });
+}
+
 function ask(title, text, okLabel) {
   const d = $('ask');
   $('ask-title').textContent = title;
@@ -1722,9 +1747,7 @@ function ask(title, text, okLabel) {
   $('ask-ok').textContent = okLabel ?? 'OK';
   d.returnValue = '';
   d.showModal();
-  return new Promise((resolve) => {
-    d.addEventListener('close', () => resolve(d.returnValue === 'ok'), { once: true });
-  });
+  return dialogAnswer(d).then((v) => v === 'ok');
 }
 
 // One of several, each a button: resolves to its index, or -1 when cancelled.
@@ -1737,9 +1760,7 @@ function chooseOne(title, text, options) {
   }));
   d.returnValue = '';
   d.showModal();
-  return new Promise((resolve) => {
-    d.addEventListener('close', () => resolve(/^\d+$/.test(d.returnValue) ? Number(d.returnValue) : -1), { once: true });
-  });
+  return dialogAnswer(d).then((v) => (/^\d+$/.test(v) ? Number(v) : -1));
 }
 
 // ----------------------------------------------------------------- render --
