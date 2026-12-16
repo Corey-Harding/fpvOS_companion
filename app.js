@@ -71,9 +71,12 @@ const state = {
 
 const logLines = [];
 
+// a warning or an error was logged: the log shows even with no unit connected
+let logTrouble = false;
 function log(msg, level = 'info') {
   const l = { t: new Date().toISOString().slice(11, 23), level, msg };
   logLines.push(l);
+  if ((level === 'warn' || level === 'error') && !logTrouble) { logTrouble = true; queueMicrotask(() => render()); }
   showLogLine(l);
 }
 
@@ -355,6 +358,7 @@ function setUnitStatus(kind, text) {
   for (const s of [$('unit-status'), $('config-status')]) {
     s.dataset.kind = kind;
     s.querySelector('span').textContent = text;
+    s.hidden = kind === 'ok' && text === 'Connected';   // the top bar says so
   }
 }
 
@@ -950,11 +954,11 @@ function renderGist() {
   if (!g) return;
   const info = g.info;
   const name = info ? info.id : g.ref ? refText(g.ref) : '';
+  $('gist-banner').title = info?.updated ? `Updated ${new Date(info.updated).toLocaleString()}` : '';
   $('gist-banner-text').textContent = g.loading ? `Reading test catalog ${name}…`
     : g.error ? `Test catalog: ${g.error}`
-    : `Using test catalog ${name}${info.description ? ` (“${info.description}”)` : ''}, `
-      + `${info.pinned ? 'pinned at' : 'revision'} ${info.revision?.slice(0, 7) ?? '?'}${info.updated ? `, updated ${new Date(info.updated).toLocaleString()}` : ''}. `
-      + `Its images are not fpvOS releases.${info.problems.length ? ' Some of its entries were left out (see the log).' : ''}`;
+    : `${name}${info.description ? ` (“${info.description}”)` : ''}, ${info.pinned ? 'pinned at' : 'revision'} `
+      + `${info.revision?.slice(0, 7) ?? '?'} · not fpvOS releases${info.problems.length ? ' · some entries left out (see the log)' : ''}`;
   banner.dataset.state = g.loading ? 'loading' : g.error ? 'error' : 'ok';
 }
 
@@ -1571,12 +1575,8 @@ function renderConfig({ deviceMode, onFpvos, goggle, about, updaterOnly, name })
   const linked = !!state.link;
   $('config-connect-box').hidden = linked;
   $('config-unit').hidden = !linked;
-  $('config-connect').disabled = !('serial' in navigator) || state.busy || state.connecting;
-  $('config-disconnect').disabled = state.busy || state.connecting;
   $('config-note').hidden = !state.notice;
   $('config-note').textContent = state.notice ?? '';
-  withTemp($('config-name'), name);
-  $('config-firmware').textContent = !about ? '' : updaterOnly ? 'Running the fpvOS updater temporarily' : `Runs ${about.firmware}`;
   const why = !linked || state.connecting || !state.profile ? ''
     : state.busy ? 'The Flasher is at work on this unit: its settings come back here when it is done.'
     : deviceMode === 'update' ? 'It is in update mode, where its radio and app are off and it has no settings to change.'
@@ -1586,6 +1586,8 @@ function renderConfig({ deviceMode, onFpvos, goggle, about, updaterOnly, name })
     : '';
   $('config-why').hidden = !why;
   $('config-why').replaceChildren(why);
+  // the top panel only when it says something: connecting, a state beyond Connected, or why no settings
+  $('config-start').hidden = linked && $('config-status').hidden && !why;
   if (deviceMode === 'update' && why) {
     const b = document.createElement('button'); b.textContent = 'Restart normally'; b.id = 'config-restart';
     b.disabled = state.busy || state.connecting;
@@ -1635,16 +1637,23 @@ function renderView() {
   const v = view();
   document.body.dataset.view = v;
   for (const node of document.querySelectorAll('main > [data-view]')) node.hidden = node.dataset.view !== v;
-  $('quiet').hidden = v === 'home';
+  // the log: not on home, and on the Flasher's landing only once it has a warning or an error
+  $('quiet').hidden = v === 'home' || (!state.link && !inFlow() && !logTrouble);
   // the header names the app; beside it, the view (none on home)
   $('app-name').textContent = VIEW_TITLES[v];
   $('app-name').hidden = !VIEW_TITLES[v];
   document.title = v === 'home' ? 'fpvOS Companion'
     : `${{ flasher: 'Flasher', configure: 'Configuration', gallery: 'Gallery' }[v]} · fpvOS Companion`;
-  const name = state.link && state.profile && state.info ? state.profile.meta.describe(state.info).model : '';
-  $('header-unit').hidden = !name;
-  withTemp($('header-unit'), name);
-  $('header-unit').title = name ? `Connected: ${name}${unitTemp() ? `, ${unitTemp()} °C` : ''}` : '';
+  // Connect / Disconnect, on every view (the unit's name and temperature are in its card)
+  const connected = !!state.link;
+  // none during a stock unit's install: its flow opens and closes the ports itself
+  $('header-connect').hidden = !('serial' in navigator) || inFlow();
+  const action = connected ? 'Disconnect' : state.connecting ? 'Connecting…' : 'Connect';
+  $('header-connect').querySelector('.label').textContent = action;
+  $('header-connect').title = action;
+  $('header-connect').toggleAttribute('data-connected', connected);
+  $('header-connect').disabled = !!state.busy || !!state.connecting;
+  $('header-unit').hidden = !connected;   // its words: render()
   if (v === 'home') renderHome();
 }
 
@@ -1684,25 +1693,12 @@ async function readTemp() {
   }
 }
 
-// The home page's strip: what is plugged in, what it runs, and what the
-// Flasher has for it (a newer fpvOS, or fpvOS on a unit still on stock).
-const MODE_WORDS = Object.freeze({ normal: 'normal mode', bridge: 'bridge mode', update: 'update mode' });
+// The home page's strip: what the Flasher has for the unit plugged in (a
+// newer fpvOS, or fpvOS on a unit still on stock); nothing else to say, no
+// strip. Its name, firmware and Connect are in the top bar.
 function renderHome() {
   const info = state.info, about = info && state.profile ? state.profile.meta.describe(info) : null;
   const connected = !!state.link && !state.connecting;
-  $('home-connect').hidden = !!state.link;
-  $('home-connect').disabled = !('serial' in navigator) || state.busy || state.connecting;
-  $('home-disconnect').hidden = !state.link;
-  $('home-disconnect').disabled = state.busy || state.connecting;
-  $('home-unit').dataset.kind = about ? 'ok' : 'idle';
-  withTemp($('home-unit-name'), state.connecting ? 'Connecting…'
-    : !connected ? 'No unit connected'
-    : about ? `${about.model} · ${info?.detail === 'clean RAM mode' ? 'fpvOS updater' : about.firmware}`
-    : $('unit-status').textContent);
-  const mode = state.profile?.transport.protocol.deviceMode ? MODE_WORDS[deviceModeOf(info)] : null;
-  $('home-unit-detail').textContent = state.connecting ? ''
-    : !connected ? (state.notice ?? 'Plug it into this computer with a USB cable, then press Connect.')
-    : ['Connected over USB', mode].filter(Boolean).join(' · ');
   // the newest fpvOS this page lists for the unit, against what it reports
   const latest = about ? releasesFor(state.profile)[0]?.release : null;
   const badge = !about || !latest || state.stranded ? null
@@ -1712,10 +1708,15 @@ function renderHome() {
   // its Unit tab), the Gallery for fpvOS receivers and goggles; a unit still on
   // stock has only the Flasher
   const known = connected && !!about;
-  $('go-configure').hidden = known && !about.fpvos;
-  $('go-gallery').hidden = known && !(state.profile.meta.ground && about.fpvos);
-  $('home-unit-badge').hidden = !badge;
-  if (badge) { $('home-unit-badge').textContent = badge.text; $('home-unit-badge').dataset.kind = badge.kind; }
+  $('go-configure').hidden = !known || !about.fpvos;
+  // the Gallery only with a receiver or goggles on fpvOS connected
+  $('go-gallery').hidden = !known || !(state.profile.meta.ground && about.fpvos);
+  $('home-unit').hidden = !badge || !connected;
+  if (badge) {
+    $('home-unit-name').textContent = badge.kind === 'install' ? 'This unit runs its stock firmware.' : 'A newer fpvOS is available for this unit.';
+    $('home-unit-badge').textContent = badge.text;
+    $('home-unit-badge').dataset.kind = badge.kind;
+  }
 }
 
 // Back to stock where the unit keeps it on its other bank (P1 Air,
@@ -1840,7 +1841,15 @@ function chooseOne(title, text, options) {
 
 // ----------------------------------------------------------------- render --
 
+// the start's auto-connect has had its go (a unit allowed before is open, or none was)
+let lookedAtStart = false;
+
 function render() {
+  // Configuration and the Gallery are the connected unit's: never open without
+  // one, and closed by Disconnect (home instead), once the start's auto-connect is done
+  if (['configure', 'gallery'].includes(view()) && lookedAtStart && !state.link && !state.connecting) {
+    history.replaceState(history.state, '', `${location.pathname}${location.search}#home`);
+  }
   const plan = selection();
   const supported = 'serial' in navigator;
   $('unsupported').hidden = supported;
@@ -1855,10 +1864,7 @@ function render() {
   // the install card stays up while it works with the connected recovery
   const browsing = location.hash === '#supported';
   $('start').hidden = !!state.link && !inFlow() && !browsing;
-  $('connect').hidden = !!state.link;
   $('device').hidden = !state.link;
-  $('connect').disabled = !supported || state.busy || state.connecting;
-  $('disconnect').disabled = state.busy || state.connecting;
   $('developer').hidden = !developerPage();
   if (state.link) state.notice = null;
   $('start-note').hidden = !state.notice;
@@ -1905,12 +1911,13 @@ function render() {
   const about = info && state.profile ? state.profile.meta.describe(info) : null;
   const deviceName = about?.model ?? (state.stranded ? `${state.stranded.meta.updateModeModel}, in update mode`
     : info ? 'Unsupported device' : 'Connecting…');
-  withTemp($('device-name'), deviceName);
+  // the unit's name and what it runs: in the top bar, on every view, and nowhere else
+  withTemp($('header-unit-name'), deviceName);
   // fpvOS's updater in RAM (a stock unit's recovery, or the updater an install
   // restarts into) reports the fpvOS version it was built from: it is not the
   // unit's firmware, and stays only until the next restart
   const updaterOnly = info?.detail === 'clean RAM mode';
-  $('device-firmware').textContent = !about ? '' : updaterOnly ? 'Running the fpvOS updater temporarily' : `Runs ${about.firmware}`;
+  $('header-unit-firmware').textContent = !about ? '' : updaterOnly ? 'Running the fpvOS updater temporarily' : `Runs ${about.firmware}`;
   renderView();
   // Configuration: the Canopy HUD's layout, on the goggles that keep a clock
   // (kestrel-gnd running), never in bridge mode
@@ -1944,6 +1951,10 @@ function render() {
   $('release').disabled = state.busy || state.connecting || options.length < 2;
   renderPicker();
   $('choose-file').disabled = state.busy;
+  renderCard({ about, updaterOnly, releases, deviceMode });
+  // the catalog box: by the landing's heading, or beside the unit's name once one is connected
+  const catalogHost = $('start').hidden ? $('device-head') : $('landing-head');
+  if ($('catalog-choice').parentNode !== catalogHost) catalogHost.append($('catalog-choice'));
   renderGist();
   $('netmode').disabled = !state.session || !state.profile?.transport.protocol.networkMode || state.busy || state.connecting;
   renderFlow();
@@ -1964,24 +1975,21 @@ function render() {
   $('stage-unlock').hidden = !plan.unlockSelected;
   $('profile-hint').textContent = state.profile ? `Detected: ${state.profile.meta.name}.`
     : 'Connect a device to select its image from an archive.';
+  // Device details: only what the unit really reports and the top bar does not
+  // say (its name, firmware and temperature are there). fpvOS's own updater
+  // answers with placeholders (its own name, its board, fpvos-<board>): none
+  // shown, and no details at all then. Everything it said is in the log (Details).
   $('unit-info').hidden = !info;
-  if (info) {
-    const rows = [
-      ['Profile', state.profile?.meta.name ?? 'unsupported'],
-      // an fpvOS unit reports a stock firmware name for the vendor's tools
-      ['Firmware', about?.fpvos ? about.firmware : info.firmware],
-      // fpvOS's own updater (VRX, P1) reports the bundle it installed
-      [/^[0-9a-f]{64}$/.test(info.firmware) ? 'Installed bundle' : 'Reported as', about?.fpvos ? info.firmware : ''],
-      ['Device', info.name],
-      ['Hardware', info.hardware],
-      ['Serial', info.serial],
-      ['SDK', about?.fpvos ? '' : info.sdk],
-      // 0: an updater that does not measure it
-      ['CPU temperature', info.cpuTemp ? `${info.cpuTemp} °C` : ''],
-      ['Max chunk', info.maxChunk ? formatBytes(info.maxChunk) : ''],
-    ].filter(([, v]) => v);
-    $('unit-info').replaceChildren(...rows.flatMap(([k, v]) => [el('dt', k), el('dd', v)]));
-  }
+  const placeholders = /^fpvOS\b/.test(info?.name ?? '');
+  const rows = !info || placeholders ? [] : [
+    ['Device', info.name],
+    ['Hardware', info.hardware],
+    ['Serial', info.serial],
+    // an fpvOS unit on stock's updater reports stock's SDK for the vendor's tools
+    ['SDK', about?.fpvos ? '' : info.sdk],
+  ].filter(([, v]) => v);
+  $('unit-more').hidden = !rows.length;
+  $('unit-info').replaceChildren(...rows.flatMap(([k, v]) => [el('dt', k), el('dd', v)]));
 
   // the chosen file's details; a downloaded release is shown only by its checks
   const image = state.image;
@@ -2060,8 +2068,33 @@ function render() {
     : pickedIsFile() ? (!current ? 'Choose a firmware image.' : img.loading ? 'Unpacking the firmware.'
       : errors ? 'Fix the problems above first.' : '')
     : errors ? 'This release cannot be installed on this device.'
-    : info?.detail === 'clean RAM mode' ? 'It is running the fpvOS updater temporarily: this installs the chosen release.'
-    : about?.fpvos ? 'It already runs fpvOS: this installs the chosen release over it.' : '';
+    : info?.detail === 'clean RAM mode' ? 'It is running the fpvOS updater temporarily: this installs the chosen release.' : '';
+}
+
+// The unit's card: its kind's glyph and what the card does for it (the title),
+// what it runs (from) and what it installs (to: the firmware choice), and
+// the chosen release's notes.
+const capital = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+function renderCard({ about, updaterOnly, releases, deviceMode }) {
+  const meta = state.profile?.meta;
+  const kind = !meta ? '' : !meta.ground ? 'air' : /goggle/i.test(about?.model ?? '') ? 'goggles' : 'receiver';
+  $('device-glyph').dataset.kind = kind;
+  $('device-glyph').style.display = kind ? '' : 'none';
+  const latest = releases[0]?.release;
+  $('device-title').textContent = state.stranded ? 'Left in update mode'
+    : deviceMode === 'bridge' ? 'In bridge mode'
+    : meta?.installs === false ? 'fpvOS from an SD card'
+    : !about ? (state.connecting ? 'Connecting…' : 'Unsupported device')
+    : !about.fpvos || updaterOnly ? 'Install fpvOS'
+    : latest && fpvosNewer(latest, state.info.sdk) ? 'Update fpvOS' : 'Reinstall fpvOS';
+  // from: what it runs; to: the chosen firmware, its size
+  $('from-name').textContent = !about ? '—' : updaterOnly ? 'The fpvOS updater' : capital(about.firmware);
+  $('from-sub').textContent = updaterOnly ? 'running temporarily, until it restarts' : '';
+  const entry = pickedRelease(), file = pickedFile();
+  $('to-sub').textContent = entry?.size ? formatBytes(entry.size) : file ? formatBytes(file.size) : '';
+  // the release's notes: a published release's, never a test image's
+  $('release-notes').hidden = !entry || !!entry.test;
+  if (entry && !entry.test) $('release-notes').href = `https://github.com/gehee/fpvOS/releases/tag/${encodeURIComponent(entry.release)}`;
 }
 
 // The firmware list, drawn by the page over the hidden select: a button that
@@ -2204,13 +2237,10 @@ function init() {
   // a build copied into test-firmware/ while the page was open
   window.addEventListener('focus', () => loadTests());
   document.addEventListener('visibilitychange', () => { if (!document.hidden) loadTests(); });
-  if (!('serial' in navigator)) return;
+  if (!('serial' in navigator)) { lookedAtStart = true; render(); return; }
 
-  $('connect').onclick = connect;
-  $('config-connect').onclick = connectHere;
-  $('home-connect').onclick = connectHere;
-  $('config-disconnect').onclick = disconnect;
-  $('home-disconnect').onclick = disconnect;
+  // the Flasher connects as its Connect does; elsewhere a stock unit's install goes to the Flasher
+  $('header-connect').onclick = () => (state.link ? disconnect() : view() === 'flasher' ? connect() : connectHere());
   $('config-tabs').onclick = (e) => { const b = e.target.closest('[role="tab"]'); if (b) { state.configTab = b.dataset.tab; render(); } };
   $('config-tabs').onkeydown = (e) => {
     if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
@@ -2233,7 +2263,6 @@ function init() {
   $('flow-go').onclick = flowAction;
   $('flow-log').onclick = () => navigator.clipboard.writeText(logText());
   $('flow-file').onchange = () => { if (state.flow) state.flow.result = null; renderFlow(); };
-  $('disconnect').onclick = disconnect;
   $('netmode').onclick = networkMode;
   for (const to of ['normal', 'bridge']) $(`mode-${to}`).onclick = () => { if (deviceModeOf(state.info) !== to) switchDeviceMode(to); };
   $('mode-restart').onclick = () => switchDeviceMode('normal');
@@ -2279,6 +2308,16 @@ function init() {
     logLines.forEach(showLogLine);
   };
   $('copy-log').onclick = () => navigator.clipboard.writeText(logText());
+  // a fresh log, still starting with the page and the unit (for a bug report)
+  $('clear-log').onclick = () => {
+    logLines.length = 0;
+    logTrouble = false;
+    $('log').replaceChildren();
+    pageLogged = false;
+    logPage();
+    if (state.info) logUnit(state.info);
+    render();
+  };
   $('save-log').onclick = () => {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([logText()], { type: 'text/plain' }));
@@ -2296,7 +2335,7 @@ function init() {
   // plug in = connect, for a unit this page was allowed before
   navigator.serial.addEventListener('connect', (e) => { if (isOurs(e.target)) autoConnect(e.target); });
   document.addEventListener('visibilitychange', () => autoConnect());
-  autoConnect();
+  autoConnect().finally(() => { lookedAtStart = true; render(); });
 }
 
 init();

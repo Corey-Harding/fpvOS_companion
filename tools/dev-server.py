@@ -16,5 +16,11 @@ class NoStore(http.server.SimpleHTTPRequestHandler):
         super().end_headers()
 
 
+class Server(http.server.ThreadingHTTPServer):
+    # the page asks for dozens of modules at once: the default backlog of 5
+    # resets the rest (ERR_CONNECTION_RESET), and the page never starts
+    request_queue_size = 128
+
+
 print(f'serving {os.getcwd()} on http://127.0.0.1:{port}/', flush=True)
-http.server.ThreadingHTTPServer(('127.0.0.1', port), NoStore).serve_forever()
+Server(('127.0.0.1', port), NoStore).serve_forever()

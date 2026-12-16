@@ -86,13 +86,23 @@
   #recipe-steps button { margin: 0; }
   #recipe-status, #recipe-release { text-align: center; }
   #recovery-download { display: block; margin: 0 auto; }
-  #device-name { font-size: 20px; letter-spacing: 0.02em; text-transform: none; }
-  #device-firmware { color: var(--data); margin-top: 2px; }
+  /* the unit's card: its state, the catalog box on its right (its name and firmware are in the top bar) */
+  #unit-status { margin-top: 8px; }
+  /* "Connected" is the top bar's to say: the state line shows only when it says more */
+  #unit-status[hidden], #config-status[hidden] { display: none; }
   #action { display: flex; flex-direction: column; align-items: center; gap: 10px; margin-top: 20px; text-align: center; }
   #keep-plugged { margin: 10px 0 0; color: var(--warn); font-size: 13.5px; }
   #progress #cancel { margin-top: 14px; }
   #result-log { display: block; margin-top: 10px; }
   #unit-more { margin-top: 16px; }
+  /* one quiet line: label, value · label, value */
+  #unit-more { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--line); }
+  #unit-info { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 0; margin: 0; }
+  #unit-info dt { font-size: 10.5px; padding: 0; margin-right: 6px; }
+  /* the way back to stock, under a line of its own (the details' line when they show) */
+  #stock-moved { margin: 10px 0 0; }
+  #unit-more[hidden] + #stock-moved { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--line); }
+  #unit-info dd { font: 12px/1.5 var(--mono); color: color-mix(in srgb, var(--quiet) 40%, var(--text)); margin-right: 16px; }
   section.quiet { background: none; }
   #developer h3 { margin: 18px 0 4px; font-size: 13px; font-weight: 600; letter-spacing: 0.16em; text-transform: uppercase; }
   #developer { margin-bottom: 14px; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
@@ -187,8 +197,27 @@
   dd { margin: 0; overflow-wrap: anywhere; }
   dd.good { color: var(--accent); }
 
-  #choose { display: flex; align-items: center; gap: 10px 12px; flex-wrap: wrap; margin-top: 16px; }
-  #choose label { color: var(--quiet); font-size: 12px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; }
+  /* from -> to: what the unit runs, the firmware it installs */
+  #choose { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1.35fr); align-items: stretch; gap: 10px; margin-top: 14px; }
+  .tile { min-width: 0; padding: 12px 14px; border-radius: 10px; background: var(--sunk); border: 1px solid var(--line); }
+  #to-tile { border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); }
+  .tile-label { display: block; margin-bottom: 6px; color: var(--quiet); font-size: 11px; font-weight: 600; letter-spacing: 0.16em; text-transform: uppercase; }
+  #from-name { font-size: 15px; font-weight: 500; padding: 9px 0 0; overflow-wrap: anywhere; }
+  .tile-sub { margin-top: 6px; color: var(--quiet); font-size: 12.5px; overflow-wrap: anywhere; }
+  .tile-sub:empty { display: none; }
+  .tile-arrow { align-self: center; color: var(--accent); font-size: 20px; }
+  #to-tile .picker { flex: none; }
+  .choose-links { display: flex; justify-content: center; gap: 18px; margin: 10px 0 0; font-size: 12.5px; }
+  .choose-links a { color: var(--accent); font-size: 12px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; text-decoration: none; }
+  .choose-links a:hover { text-decoration: underline; }
+  @media (max-width: 560px) { #choose { grid-template-columns: 1fr; } .tile-arrow { justify-self: center; transform: rotate(90deg); } }
+  /* the card's title row: the unit's kind, what the card does, the catalog box */
+  .device-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  #device-title { margin: 0; font-size: 22px; font-weight: 600; letter-spacing: 0; text-transform: none; }
+  #device-glyph { width: 26px; height: 26px; flex: none; fill: none; stroke: var(--accent); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  #device-glyph g { display: none; }
+  #device-glyph[data-kind="air"] g[data-kind="air"], #device-glyph[data-kind="receiver"] g[data-kind="receiver"],
+  #device-glyph[data-kind="goggles"] g[data-kind="goggles"] { display: inline; }
   .picker { position: relative; flex: 1 1 220px; min-width: 0; }
   #release-button {
     position: relative; width: 100%; padding: 9px 44px 9px 12px; text-align: left;
@@ -252,7 +281,7 @@
   #unlock-options { margin-top: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
   #unlock-options label { display: flex; align-items: center; gap: 8px; color: var(--accent); }
   #unlock-hint { margin-top: 6px; color: var(--quiet); font-size: 13px; }
-  #flash { padding: 11px 28px; font-size: 14px; }
+  #flash { align-self: stretch; padding: 13px 28px; font-size: 14px; }
   #hint { color: var(--quiet); }
   .notice {
     margin-top: 14px; padding: 10px 14px; border-radius: 8px;
@@ -263,12 +292,15 @@
   /* a test catalog from a gist (gist-catalog.js) in place of the published one */
   #gist-banner { margin: 0 0 14px; border-left-color: var(--warn); background: color-mix(in srgb, var(--warn) 12%, transparent); }
   #gist-banner[data-state="error"] { border-left-color: var(--error); background: color-mix(in srgb, var(--error) 12%, transparent); }
-  #gist-banner strong { display: block; color: var(--warn); letter-spacing: 0.08em; text-transform: uppercase; font-size: 12.5px; }
+  #gist-banner { padding: 7px 12px; font-size: 13.5px; }
+  #gist-banner strong { margin-right: 6px; color: var(--warn); letter-spacing: 0.08em; text-transform: uppercase; font-size: 11.5px; }
   /* the landing's heading, the firmware catalog on its right */
   .landing-head { display: flex; align-items: center; justify-content: space-between; gap: 6px 16px; flex-wrap: wrap; margin: 0 0 6px; }
   .landing-head h1 { margin: 0; }
   #start[data-flow] .landing-head { display: none; }
   .combo { position: relative; margin-left: auto; }
+  #device-head .combo { align-self: flex-start; margin-top: 2px; }
+  /* connected, in the Firmware row: a line of its own, on the right, whatever it says */
   #catalog {
     width: 104px; padding: 5px 28px 5px 10px; border: 1px solid var(--line); border-radius: 6px;
     background: transparent; color: var(--quiet); font: 12.5px var(--mono); transition: width 0.15s;
@@ -387,12 +419,25 @@
   /* The Companion: a home page of functions, each a view of this page
      (body[data-view], from the address's #). */
   a.brand { color: inherit; text-decoration: none; }
-  .header-unit { margin-left: auto; min-width: 0; max-width: 100%; display: flex; align-items: center; gap: 8px; color: var(--accent);
-    font-size: 12px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .header-unit::before { content: ""; width: 7px; height: 7px; border-radius: 2px; background: currentColor; flex: none; }
+  /* the connected unit and Connect / Disconnect, on every view */
+  .header-right { margin-left: auto; min-width: 0; display: flex; align-items: center; gap: 14px; }
+  .header-unit { min-width: 0; text-align: right; line-height: 1.25; }
+  #header-unit-name { color: var(--text); font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #header-unit-name .temp { font-size: 0.86em; }
+  #header-unit-firmware { color: var(--data); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  @media (max-width: 560px) { #header-unit-firmware { display: none; } }
+  #header-connect { flex: none; position: relative; width: 36px; height: 36px; padding: 0; border-radius: 9px; display: grid; place-items: center; }
+  #header-connect svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  #header-connect .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  #header-connect:not([data-connected]) { background: var(--accent); border-color: var(--accent); color: var(--ground); }
+  #header-connect:not([data-connected]):hover:not(:disabled) { color: var(--ground); filter: brightness(1.08); }
+  #header-connect[data-connected] { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
+  #header-connect[data-connected]:hover:not(:disabled) { color: var(--error); border-color: var(--error); }
   .view-back { display: inline-block; margin: 0 0 14px; color: var(--accent); font-size: 12px; font-weight: 600;
     letter-spacing: 0.12em; text-transform: uppercase; text-decoration: none; }
   .view-back:hover { color: var(--text); }
+  .view-top { display: flex; align-items: center; justify-content: space-between; gap: 8px 14px; flex-wrap: wrap; margin: 0 0 14px; }
+  .view-top .view-back { margin: 0; }
   #home { padding: 4px 0 8px; }
   #home .lead { max-width: 560px; }
   .functions { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; margin: 26px 0 10px; }
@@ -418,15 +463,7 @@
   .strip-badge[data-kind="install"] { color: var(--data); border-color: color-mix(in srgb, var(--data) 50%, transparent);
     background: color-mix(in srgb, var(--data) 10%, transparent); }
   .strip-badge:hover { filter: brightness(1.15); }
-  #home-connect, #home-disconnect { flex: none; }
   @media (max-width: 560px) { .unit-strip { flex-wrap: wrap; } .unit-strip-text { flex-basis: calc(100% - 40px); } }
-  .later-head { margin: 26px 0 10px; color: var(--quiet); font-size: 12px; font-weight: 600; letter-spacing: 0.16em; text-transform: uppercase; }
-  .later { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px; }
-  .later li { display: grid; grid-template-columns: 20px 1fr; gap: 2px 10px; align-items: center; padding: 11px 12px; border-radius: 10px;
-    border: 1px dashed var(--line); color: var(--quiet); }
-  .later svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-  .later span { font-weight: 600; font-size: 14px; }
-  .later small { grid-column: 2; font-size: 12.5px; line-height: 1.35; color: color-mix(in srgb, var(--quiet) 80%, transparent); }
   .home-links { display: flex; flex-wrap: wrap; gap: 8px 22px; margin-top: 26px; padding-top: 14px; border-top: 1px solid var(--line); }
   .home-links a { color: var(--quiet); font-size: 13px; text-decoration: none; }
   .home-links a:hover { color: var(--text); }
@@ -436,7 +473,6 @@
     border: 1.5px solid currentColor; box-sizing: border-box; background: linear-gradient(to top, currentColor 45%, transparent 45%); }
   .temp[data-level="warm"] { color: var(--warn); }
   .temp[data-level="hot"] { color: var(--error); }
-  .header-unit .temp { font-size: 1em; }
   #unit-settings .panel-head { margin-bottom: 4px; }
   #device-mode-note[data-error], #stock-return-note[data-error] { color: var(--error); }
   #config-why button { margin-left: 10px; }
@@ -464,10 +500,7 @@
     #hud-editor .flash-row { grid-column: 1 / -1; }
   }
   #configure h1 { margin-bottom: 6px; }
-  #config-connect { display: block; margin: 26px auto 6px; padding: 13px 52px; }
   #config-unit { margin-top: 4px; }
-  #config-name { font-size: 20px; letter-spacing: 0.02em; text-transform: none; }
-  #config-firmware { color: var(--data); margin-top: 2px; }
   #config-why { margin-top: 14px; }
   #hud-layout .panel-head p { margin: 2px 0 0; color: var(--quiet); font-size: 13.5px; }
   #hud-layout .panel-head h2 { flex: none; }
@@ -522,9 +555,9 @@
   .log-debug { color: color-mix(in srgb, var(--quiet) 75%, transparent); }
 
   .experimental {
-    margin: 0 0 16px; padding: 10px 14px; border-radius: 8px;
-    border-left: 3px solid var(--warn); background: color-mix(in srgb, var(--warn) 10%, transparent);
-    color: color-mix(in srgb, var(--warn) 65%, var(--text));
+    padding: 2px 8px; border-radius: 5px; font-size: 10.5px; font-weight: 600; letter-spacing: 0.14em;
+    text-transform: uppercase; color: var(--warn); border: 1px solid color-mix(in srgb, var(--warn) 50%, transparent);
+    background: color-mix(in srgb, var(--warn) 10%, transparent); cursor: help;
   }
   .experimental strong {
     margin-right: 8px; color: var(--warn);
@@ -593,7 +626,15 @@
 <header class="top"><div class="in">
   <a class="brand" href="#" title="Home">fpv<b>OS</b> Companion</a>
   <div class="app" id="app-name" hidden></div>
-  <span class="header-unit" id="header-unit" hidden></span>
+  <!-- the connected unit (name, temperature, what it runs) and Connect / Disconnect, on every view -->
+  <div class="header-right">
+    <div class="header-unit" id="header-unit" hidden>
+      <div id="header-unit-name"></div>
+      <div id="header-unit-firmware"></div>
+    </div>
+    <!-- a plug: lime to connect, outlined once connected (its words for screen readers and the tooltip) -->
+    <button id="header-connect" title="Connect" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 2.5v5M15 2.5v5M6 7.5h12v4a6 6 0 0 1-12 0v-4ZM12 17.5v4"/></svg><span class="label">Connect</span></button>
+  </div>
 </div></header>
 
 <main>
@@ -615,16 +656,14 @@
        more card and one more view. -->
   <section id="home" data-view="home">
     <p class="lead">Set up your fpvOS goggles and receivers, and install fpvOS on supported units, from this browser over USB; watch and export your recordings with the HUD.</p>
-    <!-- What is plugged in: the unit, what it runs, and a newer fpvOS for it -->
-    <div class="unit-strip" id="home-unit" data-kind="idle">
+    <!-- News for the unit plugged in (its name, firmware and Connect are in the top bar):
+         a newer fpvOS for it, or fpvOS for a unit still on stock -->
+    <div class="unit-strip" id="home-unit" data-kind="ok" hidden>
       <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="18" height="10" rx="2"/><path d="M7 17v2M17 17v2M8 11h3M15 11h1"/></svg>
       <div class="unit-strip-text">
-        <div id="home-unit-name">No unit connected</div>
-        <div id="home-unit-detail" class="note">Plug it into this computer with a USB cable, then press Connect.</div>
+        <div id="home-unit-name"></div>
       </div>
-      <a id="home-unit-badge" class="strip-badge" href="#flasher" hidden></a>
-      <button id="home-connect" class="solid">Connect</button>
-      <button id="home-disconnect" hidden>Disconnect</button>
+      <a id="home-unit-badge" class="strip-badge" href="#flasher"></a>
     </div>
     <nav class="functions" aria-label="Functions">
       <a class="function" href="#configure" id="go-configure">
@@ -646,16 +685,6 @@
         <span class="function-go">Open →</span>
       </a>
     </nav>
-    <!-- Room for later functions: each becomes a card above, and a view, once built -->
-    <h2 class="later-head">More tools · coming later</h2>
-    <ul class="later" aria-label="Coming later">
-      <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4M8 8l4-4 4 4"/><path d="M5 13v6h14v-6"/></svg>
-        <span>Backup and share</span><small>Settings and HUD presets, to a file</small></li>
-      <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2-5 4 10 2-5h6"/></svg>
-        <span>Diagnostics</span><small>The unit's logs, for a bug report</small></li>
-      <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V10"/><circle cx="12" cy="8" r="2"/><path d="M8.5 4.5a5 5 0 0 0 0 7M15.5 4.5a5 5 0 0 1 0 7"/></svg>
-        <span>Link and pairing</span><small>Channel, binding an air unit</small></li>
-    </ul>
     <nav class="home-links" aria-label="More">
       <a href="#supported">Supported devices</a>
       <a href="https://github.com/gehee/fpvOS/releases" target="_blank" rel="noopener">Release notes ↗</a>
@@ -670,18 +699,11 @@
     <section class="panel" id="config-start">
       <div id="config-connect-box">
         <h1>Configuration</h1>
-        <p class="lead">Plug your goggles or receiver into this computer with a USB cable, then press Connect. It must run fpvOS: install it with the <a href="#flasher">Flasher</a> first.</p>
+        <p class="lead">Plug your goggles or receiver into this computer with a USB cable, then press the plug button at the top right. It must run fpvOS: install it with the <a href="#flasher">Flasher</a> first.</p>
         <div id="config-note" class="notice" hidden></div>
-        <button id="config-connect" class="solid big">Connect</button>
       </div>
       <div id="config-unit" hidden>
-        <div class="panel-head">
-          <div>
-            <h2 id="config-name"></h2>
-            <div id="config-firmware"></div>
-          </div>
-          <button id="config-disconnect">Disconnect</button>
-        </div>
+        <!-- its name and firmware are in the top bar -->
         <div id="config-status" data-kind="idle"><span>Not connected</span></div>
         <div id="config-why" class="notice" hidden></div>
       </div>
@@ -749,16 +771,12 @@
 
   <!-- Flasher: Connect and the supported units, then the connected unit. -->
   <div id="flasher" data-view="flasher" hidden>
-  <a class="view-back" href="#">← fpvOS Companion</a>
-  <!-- Flashing can leave a unit to recover by hand: said on the Flasher only. -->
-  <div class="experimental" role="note">
-    <strong>Experimental</strong>
-    Use at your own risk.
+  <!-- back home, and (flashing can leave a unit to recover by hand) the Flasher's Experimental tag -->
+  <div class="view-top">
+    <a class="view-back" href="#">← fpvOS Companion</a>
+    <span class="experimental" title="Flashing can leave a unit to recover by hand.">Experimental · use at your own risk</span>
   </div>
-  <div id="gist-banner" class="notice" role="status" hidden>
-    <strong>Test images</strong>
-    <span id="gist-banner-text"></span>
-  </div>
+  <div id="gist-banner" class="notice" role="status" hidden><strong>Test images</strong> <span id="gist-banner-text"></span></div>
   <!-- Nothing connected: one button, and help for when the device is not found. -->
   <section class="panel" id="start">
     <!-- Installing from stock: the flow takes the page (the device list and
@@ -779,10 +797,11 @@
       <p id="flow-note" class="note"></p>
       <p class="flow-links" id="flow-links" hidden><button id="flow-log" class="link">Copy the log for a bug report</button></p>
     </div>
-    <div class="landing-head landing">
+    <div id="landing-head" class="landing-head landing">
       <h1>Install fpvOS on your device</h1>
       <!-- where the firmware comes from: Live (the published releases), or a
-           gist's test catalog, its id typed in and Enter (gist-catalog.js) -->
+           gist's test catalog, its id typed in and Enter (gist-catalog.js).
+           With a unit connected the page moves it beside the unit's name. -->
       <form id="catalog-choice" class="combo">
         <input id="catalog" role="combobox" value="Live" spellcheck="false" autocomplete="off" aria-label="Firmware catalog"
           aria-autocomplete="none" aria-controls="catalog-list" aria-expanded="false">
@@ -790,7 +809,7 @@
         <ul id="catalog-list" role="listbox" aria-label="Firmware catalogs" hidden></ul>
       </form>
     </div>
-    <p class="lead landing">Plug your device into this computer with a USB cable, then press Connect.</p>
+    <p class="lead landing">Plug your device into this computer with a USB cable, then press the plug button at the top right.</p>
     <table class="supported landing" id="supported">
       <caption>Supported<a id="ratings-link" class="caption-link" href="#ratings">· ratings ⓘ</a></caption>
       <colgroup><col style="width: 84px"><col style="width: 190px"><col style="width: 66px"><col style="width: 56px"><col></colgroup>
@@ -815,7 +834,6 @@
       <a class="vrxpro-card" href="https://github.com/gehee/fpvOS/releases/download/2026.11.beta1/fpvos-ascent-vrxpro-2026.11.beta1.img.xz">its microSD image ↗</a> to a card instead.</p>
     <p class="supported-note landing"><span class="mark" aria-hidden="true">†</span> Some older P1 Air units may have issues.</p>
     <div id="start-note" class="notice landing" hidden></div>
-    <button id="connect" class="solid big landing">Connect</button>
     <!-- macOS/Windows: the browser can't drive the stock bootloader, so hand off to the fpvOS Companion app (desktop/). -->
     <details id="recovery-app" hidden>
       <summary id="recovery-summary">Install with the fpvOS Companion app</summary>
@@ -883,12 +901,17 @@
 
   <!-- Connected: what it is, what it runs, and the one thing to do. -->
   <section class="panel" id="device" hidden>
-    <div class="panel-head">
-      <div>
-        <h2 id="device-name"></h2>
-        <div id="device-firmware"></div>
+    <!-- what this card does for the unit (its kind's glyph, Install / Update / Reinstall
+         fpvOS), and on its right the firmware catalog box (moved here from the landing's heading) -->
+    <div class="panel-head" id="device-head">
+      <div class="device-title">
+        <svg id="device-glyph" viewBox="0 0 24 24" aria-hidden="true">
+          <g data-kind="air"><rect x="2.5" y="7.5" width="13" height="10" rx="2"/><circle cx="9" cy="12.5" r="2.5"/><path d="M15.5 11l5-3v9l-5-3"/></g>
+          <g data-kind="receiver"><rect x="3" y="10" width="18" height="9" rx="2"/><path d="M7 10V4M7 14.5h4M15 14.5h2"/></g>
+          <g data-kind="goggles"><path d="M3 8.5h18v6a2 2 0 0 1-2 2h-4l-2-2h-2l-2 2H5a2 2 0 0 1-2-2z"/></g>
+        </svg>
+        <h2 id="device-title"></h2>
       </div>
-      <button id="disconnect">Disconnect</button>
     </div>
     <div id="unit-status" data-kind="idle"><span>Not connected</span></div>
     <!-- A unit found in update mode (an interrupted install, say): one way out. -->
@@ -907,17 +930,27 @@
       there is nothing to install until it is back in normal mode. <a href="#configure">Switch it back in Configuration</a></p>
     <!-- What to flash: a published release (newest first) or a file of your own. -->
     <div id="firmware">
+    <!-- what the unit runs, and what it installs: the firmware choice, drawn by
+         the page over the hidden select -->
     <div id="choose">
-      <label id="release-label">Firmware</label>
-      <!-- drawn by the page; the hidden select below holds the choice -->
-      <div class="picker">
-        <button id="release-button" type="button" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="release-label release-button"></button>
-        <ul id="release-list" role="listbox" aria-labelledby="release-label" tabindex="-1" hidden></ul>
+      <div class="tile" id="from-tile">
+        <div class="tile-label">Now</div>
+        <div id="from-name"></div>
+        <div id="from-sub" class="tile-sub"></div>
+      </div>
+      <div class="tile-arrow" aria-hidden="true">→</div>
+      <div class="tile" id="to-tile">
+        <label class="tile-label" id="release-label">Installs</label>
+        <div class="picker">
+          <button id="release-button" type="button" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="release-label release-button"></button>
+          <ul id="release-list" role="listbox" aria-labelledby="release-label" tabindex="-1" hidden></ul>
+        </div>
+        <div id="to-sub" class="tile-sub"></div>
       </div>
       <select id="release" hidden></select>
-      <button id="choose-file">Choose a local file</button>
       <input id="file" type="file" accept=".img,.fwu,.zip,.xz,.gz,.tgz,.txz,.tar" hidden>
     </div>
+    <p class="choose-links"><button id="choose-file" class="link">Choose a local file instead</button><a id="release-notes" href="" target="_blank" rel="noopener" hidden>What's new ↗</a></p>
     <ul id="checks" class="checks" hidden></ul>
     <div id="unlock-options" hidden>
       <label><input id="unlock-before-flash" type="checkbox"><span id="unlock-label"></span></label>
@@ -958,10 +991,8 @@
     </div>
     <div id="result" hidden></div>
     <button id="result-log" class="link" hidden>Copy the log for a bug report</button>
-    <details id="unit-more">
-      <summary>Device details</summary>
-      <dl id="unit-info" hidden></dl>
-    </details>
+    <!-- what a stock unit reports of itself, on one line -->
+    <div id="unit-more"><dl id="unit-info" hidden></dl></div>
     <!-- Back to stock is Configuration's (its Unit tab): said here, with the way there -->
     <p id="stock-moved" class="note" hidden>Back to stock firmware: in <a href="#configure">Configuration</a>, under Unit.</p>
   </section>
@@ -981,6 +1012,7 @@
         <label><input id="verbose" type="checkbox"> Details</label>
         <button id="copy-log" class="link">Copy</button>
         <button id="save-log" class="link">Save</button>
+        <button id="clear-log" class="link">Clear</button>
       </div>
       <div id="log" role="log"></div>
     </details>

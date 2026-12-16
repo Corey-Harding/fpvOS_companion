@@ -109,7 +109,7 @@ async function choose(value) {
 }
 // the unit let go: the landing, its heading and the catalog box by it
 async function landing() {
-  await js("document.querySelector('#disconnect').click()");
+  await js("document.querySelector('#header-connect').click()");
   await until("!document.querySelector('#start').hidden && document.querySelector('#catalog').offsetParent !== null", 5000, 'the landing and its catalog box');
 }
 const options = () => js("[...document.querySelectorAll('#release option')].map((o) => o.textContent).join('|')");
@@ -125,7 +125,7 @@ try {
   await open(`?gist=${ID}`);
   await until("document.querySelector('#gist-banner').dataset.state === 'ok'", 5000, 'gist banner');
   const banner = await text('#gist-banner-text');
-  if (!banner.startsWith(`Using test catalog ${ID}`) || banner.includes('tester') || !banner.includes('revision 0123456') || !/not fpvOS releases/.test(banner) || !/Some of its entries were left out/.test(banner)) fail.push(`banner: ${banner}`);
+  if (!banner.startsWith(`${ID} (“fpvOS test images”)`) || banner.includes('tester') || !banner.includes('revision 0123456') || !/not fpvOS releases/.test(banner) || !/some entries left out/.test(banner)) fail.push(`banner: ${banner}`);
   await check("!document.querySelector('#gist-link') && !document.querySelector('#gist-copy') && !/gist\\.github\\.com/.test(document.querySelector('#gist-banner').innerHTML)", 'no link to the gist, nothing to share');
   const listed = await options();
   if (listed !== 'fpvOS gist-good · test image|fpvOS gist-bad-sha · test image|fpvOS gist-bad-md5 · test image|fpvOS gist-wrong-board · test image') fail.push(`release list: ${listed}`);
@@ -178,21 +178,28 @@ try {
   await new Promise((r) => setTimeout(r, 500));
   await check("/cannot be installed/.test(document.querySelector('#hint').textContent) && !document.querySelector('#ask').open && !window.__fake.remotePath", 'board refusal still flashable');
 
-  console.log('--- back to Live, from the catalog box\'s list');
+  console.log('--- connected: the catalog box beside the unit\'s name; back to Live from its list');
   await check(`document.querySelector('#catalog').value === '${ID}' && document.querySelector('#catalog').hasAttribute('data-gist')`, 'the box does not show the gist on offer');
-  await landing();
+  await check("document.querySelector('#catalog-choice').parentNode.id === 'device-head' && document.querySelector('#catalog').offsetParent !== null", 'connected, the catalog box is not beside the unit\'s name');
   await js("document.querySelector('#catalog-open').click()");
   await check("!document.querySelector('#catalog-list').hidden && [...document.querySelectorAll('#catalog-list li')].map((li) => li.dataset.value).join('|') === 'Live|" + ID + "'", 'the list does not offer Live and the last gist');
   await shot('catalog-list');
   await js("document.querySelector('#catalog-list li[data-value=\"Live\"]').click()");
-  await until("document.querySelector('#gist-banner').hidden && document.querySelector('#catalog').value === 'Live'", 5000, 'back to Live');
+  await until("document.querySelector('#gist-banner').hidden && document.querySelector('#catalog').value === 'Live' && [...document.querySelectorAll('#release option')].some((o) => o.textContent === 'fpvOS test-new · latest')", 5000, 'back to Live');
   await check("!new URLSearchParams(location.search).has('gist') && !document.querySelector('#catalog').hasAttribute('data-gist')", 'the address still names the gist');
 
-  console.log('--- a fresh visit: Live; a gist typed in and Enter');
+  // still connected: a gist typed in and Enter, its images offered at once
+  await js(`{ const b = document.querySelector('#catalog'); b.focus(); b.value = '${ID}'; document.querySelector('#catalog-choice').requestSubmit(); }`);
+  await until("document.querySelector('#gist-banner').dataset.state === 'ok' && [...document.querySelectorAll('#release option')].some((o) => o.textContent === 'fpvOS gist-good · test image')", 5000, 'connected: gist loaded from the box');
+  await shot('catalog-box-connected');
+
+  console.log('--- a fresh visit: Live, the box by the landing\'s heading; a gist typed in and Enter');
   const reads = asked.filter((u) => u.startsWith('https://api.github.com/')).length;
   await open('');
   await landing();
   await check("document.querySelector('#gist-banner').hidden && document.querySelector('#catalog').value === 'Live'", 'a fresh visit is on a gist');
+  await check("document.querySelector('#catalog-choice').parentNode.id === 'landing-head'", 'disconnected, the box is not by the heading');
+  await check("document.querySelector('#quiet').hidden", 'the log on the landing, with nothing to say');
   if (asked.filter((u) => u.startsWith('https://api.github.com/')).length !== reads) fail.push('a fresh visit read the gist');
   // typed, then left without Enter: nothing read, the box says Live again
   await js(`{ const b = document.querySelector('#catalog'); b.focus(); b.value = '${ID}'; b.blur(); }`);
@@ -200,6 +207,7 @@ try {
   // typed as the gist's address, Enter (the form's submit)
   await js(`{ const b = document.querySelector('#catalog'); b.focus(); b.value = 'https://gist.github.com/tester/${ID}'; document.querySelector('#catalog-choice').requestSubmit(); }`);
   await until("document.querySelector('#gist-banner').dataset.state === 'ok'", 5000, 'gist loaded from the box');
+  await check("!document.querySelector('#quiet').hidden", 'the landing hides the log the banner points to');
   await check(`new URLSearchParams(location.search).get('gist') === '${ID}' && document.querySelector('#catalog').value === '${ID}'`, 'the address or the box does not name the gist read');
   await shot('catalog-box-gist');
   // reloaded: still on it
@@ -213,8 +221,8 @@ try {
     ['macOS', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36']]) {
     await cdp('Emulation.setUserAgentOverride', { userAgent: ua });
     await cdp('Page.navigate', { url: `${base}?gist=${ID}&device=p1stock` });
-    await until("document.readyState === 'complete' && document.querySelector('#gist-banner').dataset.state === 'ok' && !document.querySelector('#connect').hidden", 10000, `${os}: stock page on the gist`);
-    await js("document.querySelector('#connect').click()");
+    await until("document.readyState === 'complete' && document.querySelector('#gist-banner').dataset.state === 'ok' && !document.querySelector('#header-connect').hidden", 10000, `${os}: stock page on the gist`);
+    await js("document.querySelector('#header-connect').click()");
     await until("document.querySelector('#unit-choice').open", 5000, `${os}: which stock P1`);
     await js("[...document.querySelectorAll('#unit-choice-options button')].find((b) => b.textContent === 'BETAFPV P1 Air').click()");
     await until("document.querySelector('#recovery-app').open && !document.querySelector('#recovery-app').hidden", 5000, `${os}: app panel`);
@@ -231,6 +239,14 @@ try {
   await until("document.querySelector('#gist-banner').dataset.state === 'error'", 5000, 'missing gist banner');
   await check("/no public gist/.test(document.querySelector('#gist-banner-text').textContent)", 'missing gist');
   await shot('gist-missing');
+
+  console.log('--- the log\'s Clear');
+  await check("document.querySelector('#log').children.length > 0", 'nothing in the log to clear');
+  await js("document.querySelector('#clear-log').click()");
+  await check("document.querySelector('#log').children.length === 0", 'Clear left lines in the log');
+  // what Clear keeps for a bug report: the page (a Details line)
+  await js("const v = document.querySelector('#verbose'); v.checked = true; v.dispatchEvent(new Event('change'))");
+  await check("document.querySelectorAll('#log div').length <= 2 && /^\\S+  page /.test(document.querySelector('#log div').textContent)", 'Clear did not start the log with the page');
 } catch (e) {
   fail.push(e.message);
 } finally {

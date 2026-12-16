@@ -81,8 +81,8 @@ let runs = 0;
 async function pickLoader() {
   runs += 1;
   await cdp('Page.navigate', { url: `${harness.origin}/?run=${runs}#flasher` });
-  await until(`document.readyState === 'complete' && !!globalThis.fpvosDesktop && !!document.querySelector('#connect')`, 10000, 'page loaded');
-  await click('#connect');
+  await until(`document.readyState === 'complete' && !!globalThis.fpvosDesktop && !!document.querySelector('#header-connect')`, 10000, 'page loaded');
+  await click('#header-connect');
   await chooserConnect();
   await until(`document.querySelector('#unit-choice').open`, 5000, 'unit question shown');
   return js(`[...document.querySelectorAll('#unit-choice-options button')].map((b) => b.textContent)`);
