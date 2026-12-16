@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process';
 
 export const PUBLIC_ASSETS = new Set(['index.html', 'app.js', 'gist-catalog.js', 'install-flow.js', 'flasher.js', 'firmware.js', 'prepare-support.js', 'hud-config.js', 'desktop-recipe.js', 'desktop-shim.js', 'recipes/p1-aio.js', 'recipes/p1-aio-recipe.js', 'recipes/p1-aio-loader.js',
   'assets/p1-aio-installer/install.sh', 'assets/p1-aio-installer/proc-mtd.expected', 'assets/p1-aio-installer/README.txt', 'assets/p1-aio-installer/stock-2.1.2-gpt-primary.bin', 'assets/p1-aio-installer/gpt-tail.bin', 'assets/p1-aio-installer/stock-2.1.2-gpt-primary-updater.bin', 'assets/p1-aio-installer/gpt-tail-updater.bin', 'assets/p1-aio-installer/stock-2.1.2-gpt-backup-bank1.bin', 'assets/p1-aio-installer/gpt-head.bin',
-  'devices/index.js', 'devices/common.js', 'devices/ascent-air.js', 'devices/ascent-vrx.js', 'devices/fpvos-ar9311.js', 'devices/fpvos-p1-air.js', 'devices/fpvos-p1-aio.js', 'devices/fpvos-p1-gnd.js', 'devices/fpvos-steadydigital.js', 'devices/fpvos-vrx-pro.js', 'devices/fpvos-bundle.js', 'devices/p1-root.js',
+  'devices/index.js', 'devices/common.js', 'devices/ascent-air.js', 'devices/ascent-vrx.js', 'devices/fpvos-ar9311.js', 'devices/fpvos-p1-air.js', 'devices/fpvos-p1-aio.js', 'devices/fpvos-p1-gnd.js', 'devices/fpvos-steadydigital.js', 'devices/fpvos-draco.js', 'devices/fpvos-vrx-pro.js', 'devices/fpvos-bundle.js', 'devices/p1-root.js',
   'stages/ascent.js', 'stages/vrx-unlock.js', 'stages/fpvos.js', 'stages/ar9311-bootstrap.js', 'stages/p1-bootstrap.js', 'stages/p1-ssh-bootstrap.js', 'stages/location.js', 'stages/vrx-stock-restore.js', 'location.js', 'zones.js', 'lzo.js', 'transports/p1-hid.js', 'transports/ascent.js', 'transports/web-serial.js',
   'assets/ar9311-updater/v3/manifest.json', 'assets/ar9311-updater/v3/fpvos-update-ar9311',
   'assets/ar9311-updater/v3/bootstrap.sh', 'assets/ar9311-updater/COPYING',
@@ -16,6 +16,7 @@ export const PUBLIC_ASSETS = new Set(['index.html', 'app.js', 'gist-catalog.js',
   'assets/p1-gnd-updater/bootstrap-v1/manifest.json', 'assets/p1-gnd-updater/bootstrap-v1/fpvos-update-p1-gnd', 'assets/p1-gnd-updater/bootstrap-v1/bootstrap.sh', 'assets/p1-gnd-updater/bootstrap-v1/README.txt',
   'assets/p1-updater/bootstrap-v1/manifest.json', 'assets/p1-updater/bootstrap-v1/fpvos-update-p1-air', 'assets/p1-updater/bootstrap-v1/bootstrap.sh', 'assets/p1-updater/bootstrap-v1/README.txt',
   'assets/steadydigital-updater/browser-v1/manifest.json', 'assets/steadydigital-updater/browser-v1/kernel.img', 'assets/steadydigital-updater/browser-v1/skyzone-steadydigital.dtb', 'assets/steadydigital-updater/browser-v1/recovery-initrd.img',
+  'assets/fpvos-draco-updater/browser-v1/manifest.json', 'assets/fpvos-draco-updater/browser-v1/kernel.img', 'assets/fpvos-draco-updater/browser-v1/hglrc-draco.dtb', 'assets/fpvos-draco-updater/browser-v1/recovery-initrd.img',
   'archive.js', 'xz.js', 'checksum.js', 'fonts/ChakraPetch-Medium.ttf', 'fonts/ChakraPetch-SemiBold.ttf',
   // DVR (export/): its modules, and the receiver's HUD as its MANIFEST lists it
   ...['export-view.js', 'export-worker.js', 'export.css', 'hud.js', 'mp4-demux.js', 'mp4-mux.js', 'pipeline.js', 'copies.js', 'receiver-http.js', 'telemetry.js', 'hevc.js', 'soft-player.js', 'soft-preview-worker.js', 'port-file.js', 'filmstrip.js', 'overlay.js', 'gpmf.js', 'meta.js', 'tracks.js',

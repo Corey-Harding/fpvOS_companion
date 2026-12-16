@@ -81,6 +81,28 @@ test('bytes that start as a frame and are not one do not hold the replies behind
   assert.deepEqual(p.push(whole.subarray(100)).map((f) => [f.seq, f.crcOk, f.payload.length]), [[4, true, 5000]]);
 });
 
+test('parser: a read buffer recycled before the frame is complete does not corrupt it', () => {
+  // Chrome may hand WebSerial reads as views over one buffer it refills for
+  // the next read: what the parser holds across the await must be a copy.
+  // The payload's bytes are all different: a recycled buffer changes them.
+  const payload = Uint8Array.from({ length: 80 }, (_, i) => i & 0xff);
+  const frame = encodeFrame({ cmd: 116, seq: 8, payload, type: 2 });
+  const buf = new Uint8Array(frame.length);
+  const p = new FrameParser();
+  buf.set(frame.subarray(0, 40));                   // read 1: header + 4 payload bytes
+  assert.equal(p.push(buf.subarray(0, 40)).length, 0);
+  buf.set(frame.subarray(40, 70), 0);               // read 2: 30 more, over the buffer
+  assert.equal(p.push(buf.subarray(0, 30)).length, 0);   // incomplete: held across the await
+  buf.fill(0x5a);                                   // Chrome recycles the buffer…
+  buf.set(frame.subarray(70), 0);                   // …and read 3's bytes land in it
+  const got = p.push(buf.subarray(0, frame.length - 70));
+  assert.equal(got.length, 1);
+  assert.equal(got[0].cmd, 116);
+  assert.equal(got[0].seq, 8);
+  assert.ok(got[0].crcOk);
+  assert.deepEqual([...got[0].payload], [...payload]);
+});
+
 test('file start payload layout', () => {
   const p = encodeFileStart({ md5hex: 'ab'.repeat(16), length: 1234, remotePath: '/tmp/pc/x.img', localPath: '/h/x.img' });
   assert.equal(p.length, 328);

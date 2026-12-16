@@ -109,7 +109,9 @@ export class FrameParser {
     // the start of a frame that never came whole: its first byte is dropped
     const stale = this.need > 0 && this.now() - this.since > this.staleMs;
     if (this.need) {
-      this.pending.push(bytes);
+      // a copy: a WebSerial read's buffer may be reused for the next read,
+      // and these are held across the await until the frame is complete
+      this.pending.push(bytes.slice());
       this.pendingLength += bytes.length;
       if (!stale && this.buf.length + this.pendingLength < this.need) return [];
     }
@@ -339,7 +341,10 @@ export class Session {
   #feed(bytes) {
     const before = this.parser.skipped;
     for (const f of this.parser.push(bytes)) {
-      if (this.settings.strictReplies && (!f.crcOk || f.type !== 2)) continue;
+      if (this.settings.strictReplies && (!f.crcOk || f.type !== 2)) {
+        this.log(`dropped reply ${cmdName(f.cmd)} seq ${f.seq}: ${f.crcOk ? 'type ' + f.type : 'bad CRC'}, ${f.payload.length} B`, 'debug');
+        continue;
+      }
       if (!f.crcOk && !this.crcWarned) {
         this.crcWarned = true;
         this.log(`reply ${cmdName(f.cmd)} has a CRC that does not match (accepted, as the PC tool does)`, 'warn');
