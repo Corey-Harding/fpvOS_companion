@@ -361,9 +361,12 @@ fn run<L: FrameLink>(
             let _ = app.shutdown(Shutdown::Write); // the app reads end-of-stream
         }
 
-        // Both directions finished, or the connection is gone.
+        // Both directions finished, or the connection is gone. The unit's FIN
+        // moves the socket to TIME-WAIT at once, with up to TCP_BUFFER of its
+        // last bytes still in the receive buffer and only one CHUNK taken out
+        // per turn: keep turning until all of it has reached the app.
         let state = sock.state();
-        if matches!(state, tcp::State::Closed | tcp::State::TimeWait) && to_app.is_empty() {
+        if matches!(state, tcp::State::Closed | tcp::State::TimeWait) && to_app.is_empty() && !sock.can_recv() {
             if !tcp_done {
                 let _ = app.shutdown(Shutdown::Write);
             }
@@ -615,6 +618,40 @@ mod tests {
         });
         let mut got = Vec::new();
         t.stream.read_to_end(&mut got).unwrap();
+        w.join().unwrap();
+        let expect: Vec<u8> = data.iter().map(|b| b ^ 0x5a).collect();
+        assert_eq!(got.len(), expect.len());
+        assert!(got == expect, "echoed bytes differ");
+        t.finish().expect("worker");
+        server.join().unwrap();
+    }
+
+    /// An app that reads slowly keeps the receive buffer full, so the unit's
+    /// FIN arrives with far more than one turn's worth still buffered: all of
+    /// it must still reach the app before end-of-stream.
+    #[test]
+    fn a_slow_reader_still_gets_the_last_bytes() {
+        let (pc, unit) = cable();
+        let server = echo_unit(unit, 22, |b| b ^ 0x5a);
+
+        let mut t = open(pc, TunnelConfig::stock_aio()).expect("connect");
+        let data: Vec<u8> = (0..200_000u32).map(|i| (i * 13 + 1) as u8).collect();
+        let mut writer = t.stream.try_clone().unwrap();
+        let send = data.clone();
+        let w = std::thread::spawn(move || {
+            writer.write_all(&send).unwrap();
+            writer.shutdown(Shutdown::Write).unwrap();
+        });
+        let mut got = Vec::new();
+        let mut buf = [0u8; 4096];
+        loop {
+            let n = t.stream.read(&mut buf).unwrap();
+            if n == 0 {
+                break;
+            }
+            got.extend_from_slice(&buf[..n]);
+            std::thread::sleep(Duration::from_millis(1));
+        }
         w.join().unwrap();
         let expect: Vec<u8> = data.iter().map(|b| b ^ 0x5a).collect();
         assert_eq!(got.len(), expect.len());
