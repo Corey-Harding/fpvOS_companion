@@ -1,6 +1,6 @@
 // fpvOS uses the same framing, but different ACK text, completion and reboot rules.
 import { CMD, cmdName, rebootPayload, encodeFileStart, parseFileAck, parseUpgradeStatus,
-  sendFileChunks, sleep, withTimeout, TimeoutError } from '../transports/ascent.js';
+  sendFileChunks, sleep, withTimeout, TimeoutError, LinkLostError } from '../transports/ascent.js';
 import { AR9311_BOOTSTRAP } from './ar9311-bootstrap.js';
 
 async function control(ctx, cmd, payload) {
@@ -49,15 +49,67 @@ export async function FPVOS_PREPARE(ctx) {
   ctx.runtime.chunkSize = Math.min(info.maxChunk, ctx.profile.transport.maxChunk);
 }
 
+// A serial-port reconfiguration mid-transfer (on Linux, ModemManager's AT probe
+// does exactly this a few seconds after the port appears) kills the in-flight
+// bulk writes: the unit's reader stays stuck waiting for the lost tail of a
+// chunk and the page's request times out. Resending the stuck chunk feeds that
+// read — the shifted completion earns a CRC-mismatch reply and the receiver's
+// frame scanner drops the leftover bytes — and one more send then lands on a
+// clean frame boundary and is written, so the bundle resumes seamlessly. A
+// receiver that stops answering at all is reset with REMOTE_UPGRADE and the
+// bundle restarts from its start.
+const STALL_FEEDS = 2;
+const STALL_RESTARTS = 2;
+
+function isStallFailure(e) {
+  return e instanceof TimeoutError || /rejected or miscounted chunk/.test(e?.message || '');
+}
+
+async function resumeStalledChunk(ctx, off) {
+  const part = ctx.image.bytes.subarray(off, Math.min(off + ctx.runtime.chunkSize, ctx.image.bytes.length));
+  for (let feed = 0; feed < STALL_FEEDS; feed++) {
+    try {
+      const f = await ctx.session.request(CMD.FILE_DATA, part, { timeoutMs: 20000, retryMs: 0 });
+      const ack = parseFileAck(f.payload);
+      if (f.crcOk && ack.status === 0 && ack.detail === 'OK' && ack.length === part.length
+        && ack.cursize === off + part.length && ack.totalsize === ctx.image.bytes.length) return off + part.length;
+    } catch (e) {
+      if (e instanceof LinkLostError) throw e;
+    }
+    // A rejected or unanswered feed is the stuck read completing over shifted
+    // bytes; give the receiver a beat to drop the garbage, then send it again.
+    await sleep(750);
+  }
+  return null;
+}
+
 export async function FPVOS_TRANSFER(ctx) {
   await control(ctx, CMD.REMOTE_UPGRADE);
   ctx.checkCancelled();
   const legacy = ctx.runtime.updateInfo.name === 'fpvOS AR9311 updater';
-  await control(ctx, CMD.FILE_START, encodeFileStart({ md5hex: ctx.image.md5, length: ctx.image.bytes.length,
-    remotePath: legacy ? '/tmp/pc/fpvos-ar9311.fwu' : '/tmp/pc/fpvos.fwu', localPath: '/fpvos-flasher/fpvos.fwu' }));
-  await sendFileChunks(ctx.session, { bytes: ctx.image.bytes, chunkSize: ctx.runtime.chunkSize,
-    timeoutMs: ctx.profile.transport.timeouts.data, signal: ctx.signal, strictCrc: true,
-    onChunk: ({ sent }) => ctx.step('upload', 0.08 + 0.72 * sent / ctx.image.bytes.length, 'Sending fpvOS bundle') });
+  const fileStart = encodeFileStart({ md5hex: ctx.image.md5, length: ctx.image.bytes.length,
+    remotePath: legacy ? '/tmp/pc/fpvos-ar9311.fwu' : '/tmp/pc/fpvos.fwu', localPath: '/fpvos-flasher/fpvos.fwu' });
+  await control(ctx, CMD.FILE_START, fileStart);
+  let off = 0;
+  for (let restarts = 0; ; ) {
+    try {
+      await sendFileChunks(ctx.session, { bytes: ctx.image.bytes, chunkSize: ctx.runtime.chunkSize,
+        fromOffset: off, timeoutMs: ctx.profile.transport.timeouts.data, signal: ctx.signal, strictCrc: true,
+        onChunk: ({ sent }) => { off = sent; ctx.step('upload', 0.08 + 0.72 * sent / ctx.image.bytes.length, 'Sending fpvOS bundle'); } });
+      break;
+    } catch (e) {
+      if (e instanceof LinkLostError || !isStallFailure(e) || restarts >= STALL_RESTARTS) throw e;
+      restarts++;
+      ctx.report.log(`The unit stalled mid-bundle at byte ${off} (${e.message}); resending the chunk.`, 'warn');
+      const resumed = await resumeStalledChunk(ctx, off);
+      if (resumed != null) { off = resumed; continue; }
+      ctx.report.log('The receiver stopped answering the resend; restarting the bundle transfer.', 'warn');
+      await control(ctx, CMD.REMOTE_UPGRADE);
+      ctx.checkCancelled();
+      await control(ctx, CMD.FILE_START, fileStart);
+      off = 0;
+    }
+  }
   ctx.checkCancelled();
   ctx.runtime.updateTriggered = true;
   // Single-shot: the ACK is not installation completion and may be lost after writes begin.

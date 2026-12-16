@@ -468,9 +468,10 @@ export const ASCENT_TRANSPORT = Object.freeze({
 });
 
 export async function sendFileChunks(session, { bytes, chunkSize, timeoutMs, signal, strictCrc = false,
-  allowZeroLength = false, onChunk = () => {} }) {
+  allowZeroLength = false, fromOffset = 0, onChunk = () => {} }) {
   if (!Number.isInteger(chunkSize) || chunkSize < 1) throw new Error('Invalid transfer chunk size.');
-  for (let off = 0; off < bytes.length; off += chunkSize) {
+  if (!Number.isInteger(fromOffset) || fromOffset < 0 || fromOffset > bytes.length) throw new Error('Invalid transfer resume offset.');
+  for (let off = fromOffset; off < bytes.length; off += chunkSize) {
     if (signal?.aborted) throw new Error('Cancelled.');
     const part = bytes.subarray(off, Math.min(off + chunkSize, bytes.length));
     // Never resent: the receiving updater appends each data chunk.
