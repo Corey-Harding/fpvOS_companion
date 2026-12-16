@@ -86,7 +86,6 @@
   #recipe-steps button { margin: 0; }
   #recipe-status, #recipe-release { text-align: center; }
   #recovery-download { display: block; margin: 0 auto; }
-  #recovery-gist { text-align: center; overflow-wrap: anywhere; }
   #device-name { font-size: 20px; letter-spacing: 0.02em; text-transform: none; }
   #device-firmware { color: var(--data); margin-top: 2px; }
   #action { display: flex; flex-direction: column; align-items: center; gap: 10px; margin-top: 20px; text-align: center; }
@@ -265,8 +264,37 @@
   #gist-banner { margin: 0 0 14px; border-left-color: var(--warn); background: color-mix(in srgb, var(--warn) 12%, transparent); }
   #gist-banner[data-state="error"] { border-left-color: var(--error); background: color-mix(in srgb, var(--error) 12%, transparent); }
   #gist-banner strong { display: block; color: var(--warn); letter-spacing: 0.08em; text-transform: uppercase; font-size: 12.5px; }
-  #gist-banner .actions { margin-top: 6px; display: flex; gap: 14px; flex-wrap: wrap; }
-  #gist-banner .actions button { margin: 0; }
+  /* the landing's heading, the firmware catalog on its right */
+  .landing-head { display: flex; align-items: center; justify-content: space-between; gap: 6px 16px; flex-wrap: wrap; margin: 0 0 6px; }
+  .landing-head h1 { margin: 0; }
+  #start[data-flow] .landing-head { display: none; }
+  .combo { position: relative; margin-left: auto; }
+  #catalog {
+    width: 104px; padding: 5px 28px 5px 10px; border: 1px solid var(--line); border-radius: 6px;
+    background: transparent; color: var(--quiet); font: 12.5px var(--mono); transition: width 0.15s;
+  }
+  #catalog:hover { border-color: var(--quiet); }
+  #catalog:focus { width: min(310px, 70vw); color: var(--text); background: var(--sunk); outline: none; border-color: var(--data); }
+  #catalog[data-gist] { width: 190px; color: var(--warn); }
+  #catalog[data-gist]:focus { width: min(310px, 70vw); }
+  #catalog:disabled { opacity: 0.5; }
+  #catalog-open {
+    position: absolute; right: 2px; top: 2px; bottom: 2px; width: 24px; margin: 0; padding: 0;
+    border: 0; background: transparent; cursor: pointer;
+  }
+  #catalog-open::after {
+    content: ""; position: absolute; left: 8px; top: 50%; width: 5px; height: 5px;
+    border-right: 1.5px solid var(--quiet); border-bottom: 1.5px solid var(--quiet); transform: translateY(-75%) rotate(45deg);
+  }
+  #catalog-list {
+    position: absolute; z-index: 10; right: 0; top: calc(100% + 4px); min-width: 100%;
+    margin: 0; padding: 4px; list-style: none; background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+    box-shadow: 0 12px 28px color-mix(in srgb, #000 45%, transparent); font: 12.5px var(--mono); white-space: nowrap;
+  }
+  #catalog-list li { padding: 6px 10px; border-radius: 5px; cursor: pointer; color: var(--text); }
+  #catalog-list li:hover, #catalog-list li.active { background: color-mix(in srgb, var(--data) 12%, transparent); }
+  #catalog-list li[aria-selected="true"] { color: var(--accent); }
+  #catalog-list li small { color: var(--quiet); margin-left: 8px; font-family: Chakra, system-ui, sans-serif; }
   /* the install flow: the landing steps aside, the unit's card takes the page */
   #start[data-flow] .landing { display: none; }
   #start[data-flow] > details > summary { display: none; }
@@ -730,7 +758,6 @@
   <div id="gist-banner" class="notice" role="status" hidden>
     <strong>Test images</strong>
     <span id="gist-banner-text"></span>
-    <div class="actions"><button id="gist-normal" class="link">Use the published catalog</button></div>
   </div>
   <!-- Nothing connected: one button, and help for when the device is not found. -->
   <section class="panel" id="start">
@@ -752,7 +779,17 @@
       <p id="flow-note" class="note"></p>
       <p class="flow-links" id="flow-links" hidden><button id="flow-log" class="link">Copy the log for a bug report</button></p>
     </div>
-    <h1 class="landing">Install fpvOS on your device</h1>
+    <div class="landing-head landing">
+      <h1>Install fpvOS on your device</h1>
+      <!-- where the firmware comes from: Live (the published releases), or a
+           gist's test catalog, its id typed in and Enter (gist-catalog.js) -->
+      <form id="catalog-choice" class="combo">
+        <input id="catalog" role="combobox" value="Live" spellcheck="false" autocomplete="off" aria-label="Firmware catalog"
+          aria-autocomplete="none" aria-controls="catalog-list" aria-expanded="false">
+        <button id="catalog-open" type="button" tabindex="-1" aria-label="Firmware catalogs"></button>
+        <ul id="catalog-list" role="listbox" aria-label="Firmware catalogs" hidden></ul>
+      </form>
+    </div>
     <p class="lead landing">Plug your device into this computer with a USB cable, then press Connect.</p>
     <table class="supported landing" id="supported">
       <caption>Supported<a id="ratings-link" class="caption-link" href="#ratings">· ratings ⓘ</a></caption>
@@ -793,9 +830,6 @@
         </div>
       </div>
       <p><button id="recovery-download" class="solid big">Download the app</button></p>
-      <!-- a test catalog (?gist=) on Windows: the app, once installed, opens it from this link -->
-      <p class="note" id="recovery-gist" hidden>Already have the app? Open this test catalog in it:
-        <a id="recovery-gist-link" href=""></a></p>
       <ol class="tips">
         <li>In the app, press <b>Connect</b>, choose your unit, then <b>Install</b>. <span id="recovery-os-note"></span></li>
         <li>Wait until it says fpvOS is <b>installed</b> and the unit has restarted on it.</li>

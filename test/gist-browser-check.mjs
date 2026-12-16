@@ -3,8 +3,9 @@
 // Chrome against fake-serial.js: GitHub's gist API and raw host answered by
 // this script through CDP's Fetch domain (the page asks the real addresses;
 // nothing leaves the computer). Checks the banner, the warning before a test
-// image, an install, the checksum and board refusals, the Test images field,
-// remembering, and the way back to the published catalog.
+// image, an install, the checksum and board refusals, the catalog box by the
+// heading (a gist typed in and Enter, its list: Live and the last gist), and
+// a stock unit's hand-off to the app with no gist in it.
 //   node test/gist-browser-check.mjs [OUTDIR]
 // CHROME=/path/to/chromium selects a browser. Screenshots go to OUTDIR.
 import fs from 'node:fs';
@@ -106,6 +107,11 @@ async function choose(value) {
   await js(`document.querySelector('#release-list li[data-value=${JSON.stringify(value)}]').click()`);
   await until(`document.querySelector('#release').value === ${JSON.stringify(value)}`, 3000, `${value} chosen`);
 }
+// the unit let go: the landing, its heading and the catalog box by it
+async function landing() {
+  await js("document.querySelector('#disconnect').click()");
+  await until("!document.querySelector('#start').hidden && document.querySelector('#catalog').offsetParent !== null", 5000, 'the landing and its catalog box');
+}
 const options = () => js("[...document.querySelectorAll('#release option')].map((o) => o.textContent).join('|')");
 
 try {
@@ -172,22 +178,36 @@ try {
   await new Promise((r) => setTimeout(r, 500));
   await check("/cannot be installed/.test(document.querySelector('#hint').textContent) && !document.querySelector('#ask').open && !window.__fake.remotePath", 'board refusal still flashable');
 
-  console.log('--- back to the published catalog');
-  await js("document.querySelector('#gist-normal').click()");
-  await until("document.querySelector('#gist-banner').hidden && [...document.querySelectorAll('#release option')].some((o) => o.textContent === 'fpvOS test-new · latest')", 5000, 'published catalog');
-  await check("!new URLSearchParams(location.search).has('gist')", 'the address still names the gist');
+  console.log('--- back to Live, from the catalog box\'s list');
+  await check(`document.querySelector('#catalog').value === '${ID}' && document.querySelector('#catalog').hasAttribute('data-gist')`, 'the box does not show the gist on offer');
+  await landing();
+  await js("document.querySelector('#catalog-open').click()");
+  await check("!document.querySelector('#catalog-list').hidden && [...document.querySelectorAll('#catalog-list li')].map((li) => li.dataset.value).join('|') === 'Live|" + ID + "'", 'the list does not offer Live and the last gist');
+  await shot('catalog-list');
+  await js("document.querySelector('#catalog-list li[data-value=\"Live\"]').click()");
+  await until("document.querySelector('#gist-banner').hidden && document.querySelector('#catalog').value === 'Live'", 5000, 'back to Live');
+  await check("!new URLSearchParams(location.search).has('gist') && !document.querySelector('#catalog').hasAttribute('data-gist')", 'the address still names the gist');
 
-  console.log('--- no Test images field; a gist remembered on this browser before');
-  await check("!document.querySelector('#test-images') && !document.querySelector('#gist-input')", 'no Test images field');
-  await js(`localStorage.setItem('fpvos-test-gist', '${ID}')`);
-  await open('');   // no ?gist=: the remembered one, and said so
-  await until("document.querySelector('#gist-banner').dataset.state === 'ok'", 5000, 'remembered gist');
-  await check("/Remembered on this browser/.test(document.querySelector('#gist-banner-text').textContent)", 'remembered, not said');
-  await js("document.querySelector('#gist-normal').click()");
-  await until("document.querySelector('#gist-banner').hidden", 5000, 'forgotten');
-  await check("localStorage.getItem('fpvos-test-gist') === null", 'still remembered after going back');
+  console.log('--- a fresh visit: Live; a gist typed in and Enter');
+  const reads = asked.filter((u) => u.startsWith('https://api.github.com/')).length;
+  await open('');
+  await landing();
+  await check("document.querySelector('#gist-banner').hidden && document.querySelector('#catalog').value === 'Live'", 'a fresh visit is on a gist');
+  if (asked.filter((u) => u.startsWith('https://api.github.com/')).length !== reads) fail.push('a fresh visit read the gist');
+  // typed, then left without Enter: nothing read, the box says Live again
+  await js(`{ const b = document.querySelector('#catalog'); b.focus(); b.value = '${ID}'; b.blur(); }`);
+  await check("document.querySelector('#catalog').value === 'Live' && document.querySelector('#gist-banner').hidden", 'a gist read without Enter');
+  // typed as the gist's address, Enter (the form's submit)
+  await js(`{ const b = document.querySelector('#catalog'); b.focus(); b.value = 'https://gist.github.com/tester/${ID}'; document.querySelector('#catalog-choice').requestSubmit(); }`);
+  await until("document.querySelector('#gist-banner').dataset.state === 'ok'", 5000, 'gist loaded from the box');
+  await check(`new URLSearchParams(location.search).get('gist') === '${ID}' && document.querySelector('#catalog').value === '${ID}'`, 'the address or the box does not name the gist read');
+  await shot('catalog-box-gist');
+  // reloaded: still on it
+  await open(`?gist=${ID}`);
+  await until("document.querySelector('#gist-banner').dataset.state === 'ok'", 5000, 'reload on the gist');
+  await check(`document.querySelector('#catalog').value === '${ID}'`, 'a reload left the gist');
 
-  console.log('--- a stock P1 on a test catalog, off Linux: the app opens it (Windows: a link under the button; macOS: the command)');
+  console.log('--- a stock P1 on a test catalog, off Linux: the app is offered with no gist in it');
   const hostUa = await js('navigator.userAgent');
   for (const [os, ua] of [['Windows', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36'],
     ['macOS', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36']]) {
@@ -198,15 +218,8 @@ try {
     await until("document.querySelector('#unit-choice').open", 5000, `${os}: which stock P1`);
     await js("[...document.querySelectorAll('#unit-choice-options button')].find((b) => b.textContent === 'BETAFPV P1 Air').click()");
     await until("document.querySelector('#recovery-app').open && !document.querySelector('#recovery-app').hidden", 5000, `${os}: app panel`);
-    if (os === 'Windows') {
-      await check(`!document.querySelector('#recovery-gist').hidden && document.querySelector('#recovery-gist-link').getAttribute('href') === 'fpvos-companion://gist/${ID}' && document.querySelector('#recovery-gist-link').textContent === 'fpvos-companion://gist/${ID}'`, 'Windows: no link to open the gist in the app');
-      await check("document.querySelector('#recovery-download').compareDocumentPosition(document.querySelector('#recovery-gist')) & Node.DOCUMENT_POSITION_FOLLOWING", 'Windows: the gist link is not under the download button');
-      await shot('gist-windows-app');
-    } else {
-      await check(`document.querySelector('#recovery-command').textContent.endsWith('open "$D/fpvOS Companion.app" --args --gist ${ID}')`, `macOS: the command does not open the gist: ${await text('#recovery-command')}`);
-      await check("document.querySelector('#recovery-gist').hidden", 'macOS: the Windows link shown');
-      await shot('gist-macos-app');
-    }
+    await check("!document.querySelector('#recovery-gist') && !/fpvos-companion:/.test(document.querySelector('#recovery-app').innerHTML)", `${os}: a gist link in the app panel`);
+    if (os === 'macOS') await check(`document.querySelector('#recovery-command').textContent.endsWith('open "$D/fpvOS Companion.app"')`, `macOS: the command passes something to the app: ${await text('#recovery-command')}`);
   }
   await cdp('Emulation.setUserAgentOverride', { userAgent: hostUa });
 

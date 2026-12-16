@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { crc32 } from '../checksum.js';
 import { airImage } from './fixtures.mjs';
 import { P1_GND_UNITS } from '../devices/fpvos-p1-gnd.js';
-import { parseGistRef, chosenGist, remember, gistCatalog, readGist, verifyDownload, testWarning, REMEMBER_KEY } from '../gist-catalog.js';
+import { parseGistRef, chosenGist, remember, rememberedGist, gistCatalog, readGist, verifyDownload, testWarning, REMEMBER_KEY } from '../gist-catalog.js';
 
 const ID = 'aa5a315d61ae9438b18d';
 const ID32 = '090332ace9401a4c851fda9fb496fafa';
@@ -46,24 +46,23 @@ function storage(values = {}) {
   return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k), m };
 }
 
-test('the address chooses the gist, else what this browser was asked to remember', () => {
-  const kept = storage({ [REMEMBER_KEY]: ID32 });
-  assert.equal(chosenGist('', storage()), null);
-  assert.deepEqual(chosenGist(`?gist=${ID}`, kept), { ref: { id: ID, revision: null }, remembered: false, given: ID });
-  assert.deepEqual(chosenGist('?dev', kept), { ref: { id: ID32, revision: null }, remembered: true, given: ID32 });
-  // a ?gist= that is no gist is said, not ignored for the remembered one
-  assert.deepEqual(chosenGist('?gist=oops', kept), { ref: null, remembered: false, given: 'oops' });
-  assert.equal(chosenGist('?gist=', storage()), null);
-  // the address naming the remembered gist: said to be remembered too
-  assert.equal(chosenGist(`?gist=https://gist.github.com/x/${ID32}`, kept).remembered, true);
+test('only the address chooses the gist; the last one read is kept for the field', () => {
+  assert.equal(chosenGist(''), null);
+  assert.equal(chosenGist('?dev'), null);
+  assert.equal(chosenGist('?gist='), null);
+  assert.deepEqual(chosenGist(`?gist=${ID}`), { ref: { id: ID, revision: null }, given: ID });
+  assert.deepEqual(chosenGist(`?gist=https://gist.github.com/x/${ID32}`), { ref: { id: ID32, revision: null }, given: `https://gist.github.com/x/${ID32}` });
+  // a ?gist= that is no gist is said, not ignored
+  assert.deepEqual(chosenGist('?gist=oops'), { ref: null, given: 'oops' });
   const s = storage();
+  assert.equal(rememberedGist(s), '');
   remember(s, { id: ID, revision: REV });
-  assert.equal(s.getItem(REMEMBER_KEY), `${ID}/${REV}`);
+  assert.equal(rememberedGist(s), `${ID}/${REV}`);
   remember(s, null);
   assert.equal(s.getItem(REMEMBER_KEY), null);
   // storage refused (a locked-down profile): nothing remembered, nothing thrown
   const refusing = { getItem() { throw new Error('denied'); }, setItem() { throw new Error('denied'); }, removeItem() { throw new Error('denied'); } };
-  assert.equal(chosenGist('', refusing), null);
+  assert.equal(rememberedGist(refusing), '');
   remember(refusing, { id: ID, revision: null });
 });
 

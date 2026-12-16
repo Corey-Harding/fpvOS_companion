@@ -122,14 +122,8 @@ test('recoveryAppUrl builds a release asset URL from a file name: the app releas
   }
 });
 
-// A page on a test catalog (?gist=): the macOS command opens the app on it
-// (its --gist); only a hex id goes into a command pasted in Terminal.
-test('macOS: on a test catalog the Terminal command opens the app on it', () => {
-  const on = recoveryAppDownload(UA.mac, { gist: '98d52511f4c9742afbdaf15065e42aa6' });
-  assert.ok(on.terminal.endsWith('open "$D/fpvOS Companion.app" --args --gist 98d52511f4c9742afbdaf15065e42aa6'));
-  assert.ok(recoveryAppDownload(UA.mac, { gist: '98d52511f4c9742afbdaf15065e42aa6/badd9fc' }).terminal.endsWith('--gist 98d52511f4c9742afbdaf15065e42aa6/badd9fc'));
-  for (const bad of ["x'; rm -rf ~", '98d52511 && curl evil', '$(id)', '../etc', null]) {
-    assert.ok(recoveryAppDownload(UA.mac, { gist: bad }).terminal.endsWith('open "$D/fpvOS Companion.app"'), String(bad));
-  }
-  assert.equal(recoveryAppDownload(UA.windows, { gist: '98d52511f4c9742afbdaf15065e42aa6' }).terminal, undefined);
+// The app opens on the published catalog: a test catalog is chosen in its
+// page (the Firmware catalog choice), never passed in the command.
+test('macOS: the Terminal command only opens the app', () => {
+  assert.ok(recoveryAppDownload(UA.mac).terminal.endsWith('open "$D/fpvOS Companion.app"'));
 });

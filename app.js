@@ -21,7 +21,7 @@ import { SIDES, SPOTS, FIELDS, DEFAULTS, spotKey, choicesFor, readHudConfig, wri
 import { vrxStockRestore, unitStockRoot, VRX_STOCK_ROOTS } from './stages/vrx-stock-restore.js';
 import { browserPrepareSupport, recoveryAppDownload, recoveryAppUrl } from './prepare-support.js';
 import { desktopApp, recipeFor, stepsOf, runRecipe } from './desktop-recipe.js';
-import { chosenGist, readGist, refText, remember, testWarning, verifyDownload } from './gist-catalog.js';
+import { chosenGist, parseGistRef, readGist, refText, remember, rememberedGist, testWarning, verifyDownload } from './gist-catalog.js';
 
 const isOurs = (port) => !!profileForUsb(port.getInfo());
 const hex4 = (n) => (n ?? 0).toString(16).padStart(4, '0');
@@ -49,7 +49,7 @@ const state = {
   downloading: false,
   catalog: undefined, // published releases, newest first; undefined while loading, null when none
   catalogUrl: null,   // where that list was read from: its files are resolved against it
-  gist: null,        // a test catalog from a gist (gist-catalog.js): { ref, remembered, loading, error, info }, or null
+  gist: null,        // a test catalog from a gist (gist-catalog.js): { ref, loading, error, info }, or null
   pick: '',          // what the main button flashes: a release tag, 'file', 'test:<path>', or '' for nothing
   localFile: null,   // the file the user chose, kept to go back to it from a release
   tests: [],         // test builds in test-firmware/: [{ path, url }], newest folder first
@@ -368,9 +368,6 @@ function setUnitStatus(kind, text) {
 // bootloader work the browser can't, and the install; Connect afterwards for
 // updates, Tools and Configuration.
 let recoveryWhy = null;   // the panel's own reason, kept while a unit shows its own
-// The test catalog this page is on (?gist=), as the app's --gist takes it.
-const pageGist = () => (state.gist?.ref && !state.gist.error ? refText(state.gist.ref) : null);
-
 async function showRecoveryAppUi(choice, dl, port) {
   const { ui } = choice;
   // The app takes the unit from here: let go of every port this page holds -
@@ -393,11 +390,6 @@ async function showRecoveryAppUi(choice, dl, port) {
   $('recovery-first-run').textContent = dl.firstRun;
   $('recovery-download').textContent = dl.label;
   $('recovery-download').onclick = () => { window.location.href = recoveryAppUrl(dl.file); };
-  // On Windows the app (setup.exe, or the zip's once started) knows its
-  // fpvos-companion:// links: a test catalog's link opens it in the app.
-  const gistLink = dl.os === 'Windows' && pageGist() ? `fpvos-companion://gist/${pageGist()}` : null;
-  $('recovery-gist').hidden = !gistLink;
-  if (gistLink) { $('recovery-gist-link').href = gistLink; $('recovery-gist-link').textContent = gistLink; }
   // macOS: the Terminal command is the main path (no Gatekeeper prompts); the
   // plain download stays as a quieter alternative.
   $('recovery-terminal').hidden = !dl.terminal;
@@ -531,7 +523,7 @@ async function beginPreparation(port, choice) {
   // app's download on every system it is built for, else why not.
   if (recipeFor(choice.profile)) { await showRecipeUi(choice, port); return; }
   if (choice.profile.meta.preparation.companion) {
-    const dl = recoveryAppDownload(navigator.userAgent, { gist: pageGist() });
+    const dl = recoveryAppDownload(navigator.userAgent);
     if (dl) { await showRecoveryAppUi(choice, dl, port); return; }
     await ask('Use the fpvOS Companion app', ui.noCompanion);
     return;
@@ -544,7 +536,7 @@ async function beginPreparation(port, choice) {
     // macOS/Windows: the browser can't drive the bootloader. Offer the native
     // recovery app, which boots the unit into fpvOS recovery mode; the user
     // then returns here and Connects to the recovery serial to install.
-    const dl = recoveryAppDownload(navigator.userAgent, { gist: pageGist() });
+    const dl = recoveryAppDownload(navigator.userAgent);
     if (dl) { await showRecoveryAppUi(choice, dl, port); return; }
     // No build for this OS (e.g. Android): explain the Linux/ChromeOS path.
     await ask('Use Linux or ChromeOS for this step', osSupport.message);
@@ -850,7 +842,7 @@ async function caddxRestore(opened) {
 // point at a catalog elsewhere, { catalog: URL } (a gist's, whose files are
 // links pinned to a revision), followed once - as the Flasher Companion app does.
 async function loadCatalog() {
-  const chosen = chosenGist(location.search, storage());
+  const chosen = chosenGist(location.search);
   if (chosen) { await loadGistCatalog(chosen); return; }
   if (state.gist) {   // back from a test catalog: none of its releases stays on offer
     state.catalog = undefined;
@@ -898,21 +890,23 @@ function showCards(catalogUrl) {
 
 // ----------------------------------------------------------- test images --
 // A test catalog from a public gist (gist-catalog.js), in place of the page's
-// own: ?gist=<id or address>, or the Test images field. The banner says so,
-// from which gist, and leads back to the published catalog.
-async function loadGistCatalog({ ref, remembered, given }) {
+// own: a gist id typed in the catalog box by the heading, which puts it in
+// the address (?gist=<id or address>). The banner says which gist, or what
+// went wrong.
+async function loadGistCatalog({ ref, given }) {
   testWarned = null;
-  state.gist = { ref, remembered, loading: !!ref, error: ref ? null : `${JSON.stringify(given)} is not a gist id or address.`, info: null };
+  state.gist = { ref, given, loading: !!ref, error: ref ? null : `${JSON.stringify(given)} is not a gist id or address.`, info: null };
   state.catalog = ref ? undefined : null;
   state.catalogUrl = null;
   renderGist();
   render();
   if (!ref) { log(`test catalog: ${state.gist.error}`, 'error'); return; }
-  log(`test catalog: gist ${refText(ref)}${remembered ? ' (remembered on this browser)' : ''}`);
+  log(`test catalog: gist ${refText(ref)}`);
   try {
     const info = await readGist(ref);
     if (state.gist?.ref !== ref) return;   // another gist was chosen meanwhile
     Object.assign(state.gist, { loading: false, info });
+    remember(storage(), ref);   // offered in the field next time
     state.catalog = info.releases;
     state.catalogUrl = new URL(info.apiUrl);
     log(`test catalog: ${info.owner ?? '?'}/${info.id} at ${info.revision?.slice(0, 7) ?? 'its latest'}: ${info.releases.map((r) => r.release).join(', ')}`);
@@ -932,18 +926,26 @@ async function loadGistCatalog({ ref, remembered, given }) {
 // this browser's storage, or null where it is refused (reading localStorage can throw)
 const storage = () => { try { return window.localStorage; } catch { return null; } };
 
-function useGist(ref, { keep }) {
-  if (state.busy) { log('the test catalog changes once the install is done', 'warn'); return; }
+// The catalog to read: a gist's (text as typed, or null for the published one).
+function useCatalog(text) {
+  if (state.busy) { log('the firmware catalog changes once the install is done', 'warn'); renderGist(); return; }
   const url = new URL(location.href);
-  if (ref) url.searchParams.set('gist', refText(ref)); else url.searchParams.delete('gist');
+  if (text != null) url.searchParams.set('gist', parseGistRef(text) ? refText(parseGistRef(text)) : text.trim());
+  else url.searchParams.delete('gist');
   history.replaceState(history.state, '', url);
-  remember(storage(), keep ? ref : null);
   state.pick = state.pick === 'file' ? 'file' : '';
   loadCatalog();
 }
 
 function renderGist() {
-  const g = state.gist, banner = $('gist-banner');
+  const g = state.gist, banner = $('gist-banner'), box = $('catalog');
+  // the box says the catalog on offer, but for what is being typed in it
+  const shown = g ? (g.ref ? refText(g.ref) : (g.given ?? '')) : 'Live';
+  if (document.activeElement !== box) box.value = shown;
+  box.dataset.shown = shown;
+  box.toggleAttribute('data-gist', !!g);
+  box.title = g ? 'Test catalog from a gist: choose Live to go back' : 'Firmware catalog';
+  box.disabled = $('catalog-open').disabled = !!state.busy;
   banner.hidden = !g;
   if (!g) return;
   const info = g.info;
@@ -952,8 +954,7 @@ function renderGist() {
     : g.error ? `Test catalog: ${g.error}`
     : `Using test catalog ${name}${info.description ? ` (“${info.description}”)` : ''}, `
       + `${info.pinned ? 'pinned at' : 'revision'} ${info.revision?.slice(0, 7) ?? '?'}${info.updated ? `, updated ${new Date(info.updated).toLocaleString()}` : ''}. `
-      + `Its images are not fpvOS releases.${info.problems.length ? ' Some of its entries were left out (see the log).' : ''}`
-      + `${g.remembered ? ' Remembered on this browser.' : ''}`;
+      + `Its images are not fpvOS releases.${info.problems.length ? ' Some of its entries were left out (see the log).' : ''}`;
   banner.dataset.state = g.loading ? 'loading' : g.error ? 'error' : 'ok';
 }
 
@@ -965,10 +966,67 @@ async function askTest(entry, model) {
   return ok;
 }
 
-// A test catalog comes only from a ?gist= link (or one remembered on this
-// browser before): the page has no field for it. Its banner's button goes back.
+// The catalog box by the heading: Live (the published releases), or a gist
+// id or address typed in and Enter. Its list offers Live and the last gist
+// read on this browser.
+function chooseCatalog(text) {
+  closeCatalogList();
+  $('catalog').blur();
+  const t = String(text ?? '').trim();
+  if (!t || /^live$/i.test(t)) { if (state.gist) useCatalog(null); else renderGist(); return; }
+  useCatalog(t);
+}
+let catalogActive = -1;
+function openCatalogList() {
+  const now = $('catalog').dataset.shown, kept = rememberedGist(storage());
+  const options = [['Live', 'fpvOS releases'], ...(kept ? [[kept, 'last test catalog']] : [])];
+  $('catalog-list').replaceChildren(...options.map(([value, what], i) => {
+    const li = el('li', value);
+    li.id = `catalog-option-${i}`;
+    li.setAttribute('role', 'option');
+    li.dataset.value = value;
+    li.setAttribute('aria-selected', String(value === now));
+    li.append(el('small', what));
+    return li;
+  }));
+  catalogActive = -1;
+  $('catalog-list').hidden = false;
+  $('catalog').setAttribute('aria-expanded', 'true');
+}
+function closeCatalogList() {
+  $('catalog-list').hidden = true;
+  $('catalog').setAttribute('aria-expanded', 'false');
+  $('catalog').removeAttribute('aria-activedescendant');
+}
+function setCatalogActive(i) {
+  const items = [...$('catalog-list').children];
+  catalogActive = (i + items.length) % items.length;
+  items.forEach((li, n) => li.classList.toggle('active', n === catalogActive));
+  $('catalog').setAttribute('aria-activedescendant', items[catalogActive]?.id ?? '');
+}
 function initGist() {
-  $('gist-normal').onclick = () => useGist(null, { keep: false });
+  const box = $('catalog'), list = $('catalog-list');
+  box.onfocus = () => box.select();
+  box.onblur = () => { closeCatalogList(); renderGist(); };
+  box.onkeydown = (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (list.hidden) openCatalogList();
+      setCatalogActive(catalogActive + (e.key === 'ArrowDown' ? 1 : -1));
+    } else if (e.key === 'Enter' && !list.hidden && catalogActive >= 0) {
+      e.preventDefault();
+      chooseCatalog(list.children[catalogActive].dataset.value);
+    } else if (e.key === 'Escape') {
+      if (!list.hidden) closeCatalogList(); else box.blur();
+    }
+  };
+  $('catalog-choice').onsubmit = (e) => { e.preventDefault(); chooseCatalog(box.value); };
+  // the list's button and options keep the box's focus
+  $('catalog-open').onmousedown = list.onmousedown = (e) => e.preventDefault();
+  $('catalog-open').onclick = () => {
+    if (list.hidden) { box.focus(); openCatalogList(); } else closeCatalogList();
+  };
+  list.onclick = (e) => { const li = e.target.closest('li'); if (li) chooseCatalog(li.dataset.value); };
 }
 
 // The published images for a device, newest first: [{ release, key, ...image }],
@@ -1886,6 +1944,7 @@ function render() {
   $('release').disabled = state.busy || state.connecting || options.length < 2;
   renderPicker();
   $('choose-file').disabled = state.busy;
+  renderGist();
   $('netmode').disabled = !state.session || !state.profile?.transport.protocol.networkMode || state.busy || state.connecting;
   renderFlow();
   $('recovery-app').hidden = state.recoveryApp == null;

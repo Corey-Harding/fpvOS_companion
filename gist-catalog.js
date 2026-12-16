@@ -1,8 +1,9 @@
 // A test catalog from a public GitHub gist: firmware to try, or to hand to
-// testers, before any release or Pages deploy. The Flasher reads it in place
-// of firmware/catalog.json when the address says ?gist=<id or gist URL> (a
-// choice remembered on this browser before is used too, until its banner's
-// button drops it).
+// testers, before any release or Pages deploy. The Flasher's Firmware catalog
+// choice reads it in place of firmware/catalog.json: pick "Test catalog from a
+// gist" and give its id or address. The page's address then says ?gist=<id>,
+// so a reload stays on it; the last gist read on this browser fills the field
+// next time, but is never read again until asked.
 //
 // The gist holds catalog.json, in the Pages catalog's format
 // (tools/make-catalog.mjs, tools/make-gist-catalog.mjs), and usually the
@@ -28,7 +29,7 @@
 import { PROFILES } from './devices/index.js';
 
 export const GIST_API = 'https://api.github.com/gists/';
-// where the choice is remembered, only when asked to
+// the last gist read on this browser, offered in the field again
 export const REMEMBER_KEY = 'fpvos-test-gist';
 
 const ID = /^(?:[0-9a-f]{20,32}|\d{1,12})$/i;
@@ -66,26 +67,24 @@ export function parseGistRef(input) {
 
 export const refText = (ref) => (ref.revision ? `${ref.id}/${ref.revision}` : ref.id);
 
-// The gist to read: the address's ?gist=, else the one this browser was asked
-// to remember. { ref, remembered, given } or null; given is the raw value of a
-// ?gist= that is not a gist (shown as an error, never ignored silently).
-export function chosenGist(search, storage) {
-  let kept = null;
-  try { kept = storage?.getItem(REMEMBER_KEY) ?? null; } catch { /* storage refused */ }
-  const keptRef = kept ? parseGistRef(kept) : null;
+// The gist the address names (?gist=): { ref, given } or null; ref null when
+// given (the raw value) is not a gist, shown as an error, never ignored.
+export function chosenGist(search) {
   const asked = new URLSearchParams(search).get('gist');
-  if (asked != null && asked.trim()) {
-    const ref = parseGistRef(asked);
-    return { ref, remembered: !!ref && !!keptRef && refText(ref) === refText(keptRef), given: asked };
-  }
-  return keptRef ? { ref: keptRef, remembered: true, given: kept } : null;
+  if (asked == null || !asked.trim()) return null;
+  return { ref: parseGistRef(asked), given: asked };
+}
+
+// The last gist read on this browser (its text, for the field), or ''.
+export function rememberedGist(storage) {
+  try { return storage?.getItem(REMEMBER_KEY) ?? ''; } catch { return ''; }   // storage refused
 }
 
 export function remember(storage, ref) {
   try {
     if (ref) storage?.setItem(REMEMBER_KEY, refText(ref));
     else storage?.removeItem(REMEMBER_KEY);
-  } catch { /* storage refused: the address still says it */ }
+  } catch { /* storage refused: the field starts empty */ }
 }
 
 class GistError extends Error {}
