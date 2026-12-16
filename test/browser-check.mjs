@@ -1221,7 +1221,10 @@ async function unifiedRecording() {
   const px = `(() => { const c = document.querySelector('#export-overlay').getContext('2d');
     const at = (x, y) => [...c.getImageData(x, y, 1, 1).data];
     return { strip: at(10, 10), l1: at(150, 850), l1b: at(350, 850), l3: at(1032, 482), l3was: at(932, 532), clear: at(960, 700) }; })()`;
-  await until(`(() => { const p = ${px}; return p.l1[0] === 255 && p.l1[1] === 255 && p.l1[3] === 255 && p.l3[1] === 255 && p.l3was[3] === 0; })()`, 8000, 'overlay drawn at 1.2 s');
+  // Canvas compositing can round a full-intensity channel down by one (254 where
+  // 255 was drawn): poll with the same <=2 tolerance the pixel assertions below
+  // already use, not exact equality.
+  await until(`(() => { const p = ${px}; const near = (v, w) => Math.abs(v - w) <= 2; return near(p.l1[0], 255) && near(p.l1[1], 255) && near(p.l1[3], 255) && near(p.l3[1], 255) && near(p.l3was[3], 0); })()`, 8000, 'overlay drawn at 1.2 s');
   const p = await js(px);
   const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 2);
   if (!near(p.strip, [255, 64, 64, 128]) || !near(p.l1b, [0, 0, 255, 128]) || !near(p.clear, [0, 0, 0, 0])) fail.push(`unified: overlay pixels ${JSON.stringify(p)}`);
@@ -1229,7 +1232,7 @@ async function unifiedRecording() {
   await shot('dvr-unified');
   // back to 1.7 s: layer 2 hidden
   await dvr('m.previewSeek(1.7)');
-  await until(`(() => { const p = ${px}; return p.strip[3] === 0 && p.l1[1] === 255; })()`, 8000, 'overlay at 1.7 s (layer 2 hidden)');
+  await until(`(() => { const p = ${px}; const near = (v, w) => Math.abs(v - w) <= 2; return near(p.strip[3], 0) && near(p.l1[1], 255); })()`, 8000, 'overlay at 1.7 s (layer 2 hidden)');
   // the gyro as .gcsv, the readings as CSV
   const g = await dvr('m.gyroText()');
   const lines = g.trim().split('\n'), head = lines.indexOf('t,gx,gy,gz,ax,ay,az');
