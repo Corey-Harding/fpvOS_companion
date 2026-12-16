@@ -1,6 +1,6 @@
 [package]
 name = "fpvos-companion-desktop"
-version = "1.2.4-preview"
+version = "1.2.5-preview"
 description = "fpvOS Companion as a desktop app: the Companion's own page, with native USB"
 license-file = "../LICENSE"
 edition = "2021"
