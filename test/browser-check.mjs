@@ -1032,14 +1032,28 @@ async function stockReturn() {
   await until("!document.querySelector('#start').hidden && document.querySelector('#start-note').textContent.includes('restarting into its stock firmware')", 5000, 'stock switch');
   if (String(await js('window.__fake.rebootPayloads')) !== 'stock') fail.push(`stock requests: ${await js('window.__fake.rebootPayloads')}`);
   await shot('stock-return-switched');
-  // an fpvOS update wrote over the stock bank: refused, Caddx's update instead
-  await connectedPage(`${q}&airOtherBank=fpvos`);
-  await js("document.querySelector('#stock-moved a').click()");
-  await until("document.body.dataset.view === 'configure' && !document.querySelector('#unit-settings').hidden", 5000, 'stock in Configuration, Unit');
-  await press();
-  await until("document.querySelector('#stock-return-note').hasAttribute('data-error')", 5000, 'stock refusal');
-  if (!await js("document.querySelector('#stock-return-note').hasAttribute('data-error') && /the other bank holds fpvOS/.test(document.querySelector('#stock-return-note').textContent) && /Caddx's Ascent air unit update/.test(document.querySelector('#stock-return-note').textContent) && !document.querySelector('#unit-settings').hidden")) fail.push(`stock refusal: ${await js("document.querySelector('#stock-return-note').textContent")}`);
+  // an fpvOS update wrote over the stock bank: refused, said in a dialog that
+  // offers Caddx's update; closed, the note says it in red and the switch goes
+  const refused = async () => {
+    await connectedPage(`${q}&airOtherBank=fpvos`);
+    await js("document.querySelector('#stock-moved a').click()");
+    await until("document.body.dataset.view === 'configure' && !document.querySelector('#unit-settings').hidden", 5000, 'stock in Configuration, Unit');
+    await press();
+    await until("document.querySelector('#ask').open && document.querySelector('#ask-title').textContent === 'No stock firmware on the other bank'", 5000, 'stock refusal dialog');
+    if (!await js("/the other bank holds fpvOS/.test(document.querySelector('#ask-text').textContent) && /Caddx's Ascent air unit update/.test(document.querySelector('#ask-text').textContent) && document.querySelector('#ask-ok').textContent === 'Flash stock firmware'")) fail.push(`stock refusal dialog: ${await js("document.querySelector('#ask-text').textContent")}`);
+  };
+  await refused();
+  await shot('stock-return-refused-dialog');
+  await js("document.querySelector('#ask').close('cancel')");
+  await until("!document.querySelector('#ask').open", 3000, 'refusal dialog closed');
+  if (!await js("(() => { const n = document.querySelector('#stock-return-note'); const red = getComputedStyle(n).color; n.removeAttribute('data-error'); const plain = getComputedStyle(n).color; n.setAttribute('data-error', ''); return red !== plain; })()")) fail.push('stock refusal note not shown as an error');
+  if (!await js("document.querySelector('#stock-return-note').hasAttribute('data-error') && /No stock firmware on the other bank/.test(document.querySelector('#stock-return-note').textContent) && /Caddx's Ascent air unit update/.test(document.querySelector('#stock-return-note').textContent) && document.querySelector('#stock-switch').hidden && document.body.dataset.view === 'configure' && !document.querySelector('#unit-settings').hidden")) fail.push(`stock refusal note: ${await js("document.querySelector('#stock-return-note').textContent")}`);
   await shot('stock-return-refused');
+  // Flash stock firmware: the Flasher, with the file chooser asked for
+  await refused();
+  await js("document.querySelector('#file').click = () => { window.__fileAsked = true; }");
+  await js("document.querySelector('#ask-ok').click()");
+  await until("document.body.dataset.view === 'flasher' && window.__fileAsked === true", 5000, 'Flash stock firmware: the Flasher and its file chooser');
   // the standard VRX on fpvOS: no switch, how to restore
   await connectedPage('?device=fpvos');
   c = await card();

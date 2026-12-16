@@ -63,6 +63,7 @@ const state = {
   toFlasher: false,
   configTab: null,   // Configuration's open tab ('hud' or 'unit'); null: the first the unit has
   stockError: null,   // the unit refused the switch to stock, or it failed: said on its row, in Configuration
+  stockGone: false,   // it said its other bank holds no stock: no switch, flash stock instead
   modeError: null,   // the unit refused a device mode switch: said on its row, in Configuration  // Connect from Configuration: a stock unit's install goes to the Flasher
 };
 
@@ -305,6 +306,7 @@ function watchLink(link) {
 function disconnected() {
   state.link = state.session = state.info = state.profile = state.stranded = null;
   state.modeError = state.stockError = null;
+  state.stockGone = false;
   state.unlockOverride = null;
   setUnitStatus('idle', 'Not connected');
   log('device disconnected');
@@ -1700,11 +1702,26 @@ async function switchToStock() {
     const r = await state.profile.transport.protocol.deviceMode(session, 'stock');
     if (r.status !== 0) {
       const why = r.detail || `status ${r.status}`;
-      // the Lite says when its other bank holds no stock (an fpvOS update wrote over it)
-      const hint = /unsupported/.test(why) ? 'Its fpvOS is too old for this; install a newer fpvOS first.'
-        : /no (intact )?stock firmware/.test(why) ? 'To go back to stock, ' + CADDX_AIR_UPDATE : '';
-      state.stockError = `The unit refused to switch to stock: ${why}. ${hint}`.trim();
       log(`stock refused: ${why}`, 'error');
+      // the Lite says when its other bank holds no stock (an fpvOS update wrote
+      // over it): no switch then, and it is said where it cannot be missed,
+      // with the way back - Caddx's update, flashed here
+      if (/no (intact )?stock firmware/.test(why)) {
+        const cause = /holds fpvOS/.test(why) ? 'an fpvOS update wrote over the stock kept there'
+          : 'the stock kept there is damaged';
+        state.stockGone = true;
+        state.stockError = `No stock firmware on the other bank: ${cause}. To go back to stock, ${CADDX_AIR_UPDATE}`;
+        render();
+        if (await ask('No stock firmware on the other bank', `The unit cannot switch back: ${cause} ("${why}"). `
+          + 'To go back to stock, flash Caddx\'s stock firmware: download Caddx\'s Ascent air unit update, then '
+          + 'choose it in the Flasher. It replaces fpvOS.', 'Flash stock firmware')) {
+          if (view() !== 'flasher') location.hash = '#flasher';
+          $('file').click();
+        }
+        return;
+      }
+      const hint = /unsupported/.test(why) ? 'Its fpvOS is too old for this; install a newer fpvOS first.' : '';
+      state.stockError = `The unit refused to switch to stock: ${why}. ${hint}`.trim();
       render();
       return;
     }
@@ -1814,7 +1831,7 @@ function render() {
   $('stock-return').hidden = !stockReturn;
   $('stock-return-note').textContent = state.stockError ?? STOCK_RETURN_SHORT[stockReturn] ?? '';
   $('stock-return-note').toggleAttribute('data-error', !!state.stockError);
-  $('stock-switch').hidden = !STOCK_SWITCH.has(stockReturn);
+  $('stock-switch').hidden = !STOCK_SWITCH.has(stockReturn) || state.stockGone;
   $('stock-recipe').hidden = !STOCK_SWITCH.has(stockReturn) || !state.profile?.meta.stockRecipe || !recipeFor(state.profile);
   $('stock-recipe').disabled = state.busy;
   $('stock-switch').disabled = state.busy || state.connecting;
