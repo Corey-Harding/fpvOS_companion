@@ -306,6 +306,14 @@ impl Local {
 
     /// Read `endpoint` continuously, `size` bytes a transfer, every packet to
     /// `sink`, until `unlisten` or close (or the device goes: End).
+    ///
+    /// One read is always waiting, with no timeout, and is cancelled only to
+    /// stop. A read that times out is not harmless: libusb on macOS ends it by
+    /// aborting the pipe and clearing the endpoint's halt on the device
+    /// (darwin_abort_transfers: AbortPipe, ClearPipeStallBothEnds), a control
+    /// request each time. Reads timed out every 100 ms sent the stock P1
+    /// loader ten a second throughout a recovery upload; about 50 s into one
+    /// it dropped off USB until power-cycled (a P1 HD VRX, 2026-12-16).
     pub fn listen(&self, h: u32, endpoint: u8, size: usize, sink: Sink) -> Result<u32, String> {
         let handle = self.handle(h)?;
         if endpoint & 0x80 == 0 {
@@ -315,35 +323,10 @@ impl Local {
         let stop = Arc::new(AtomicBool::new(false));
         let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
         let halt = stop.clone();
+        let ctx = self.ctx.clone();
         let thread = std::thread::Builder::new()
             .name(format!("usb-in-{id}"))
-            .spawn(move || {
-                let mut buf = vec![0u8; size.clamp(1, 1 << 20)];
-                let wait = Duration::from_millis(100);
-                // A device that went away ends the reading at once; any other
-                // error (a stalled or aborted pipe: seen once on macOS during a
-                // long pipelined load) is retried, the pipe cleared, and ends
-                // it only when it keeps failing.
-                let mut failures = 0u32;
-                while !halt.load(Ordering::Relaxed) {
-                    let r = if interrupt { handle.read_interrupt(endpoint, &mut buf, wait) } else { handle.read_bulk(endpoint, &mut buf, wait) };
-                    match r {
-                        Ok(n) => { failures = 0; sink(Event::Data(buf[..n].to_vec())) }
-                        Err(rusb::Error::Timeout | rusb::Error::Interrupted | rusb::Error::Overflow) => failures = 0,
-                        Err(e) if e != rusb::Error::NoDevice && failures < 20 => {
-                            failures += 1;
-                            if e == rusb::Error::Pipe { let _ = handle.clear_halt(endpoint); }
-                            std::thread::sleep(Duration::from_millis(20));
-                        }
-                        Err(e) => {
-                            if !halt.load(Ordering::Relaxed) {
-                                sink(Event::End(format!("{e} (after {failures} retries)")));
-                            }
-                            return;
-                        }
-                    }
-                }
-            })
+            .spawn(move || read_until_stopped(&ctx, &handle, endpoint, interrupt, size, &halt, &sink))
             .map_err(|e| e.to_string())?;
         let mut open = self.open.lock().unwrap();
         let o = open.get_mut(&h).ok_or("The device is not open.")?;
@@ -366,5 +349,117 @@ impl Local {
             // back to the system's driver, as WebHID leaves it
             let _ = o.handle.attach_kernel_driver(iface);
         }
+    }
+}
+
+/// The reading behind `Local::listen`: one asynchronous transfer, submitted
+/// with no timeout and resubmitted as each completes; libusb's events handled
+/// here in 100 ms steps so `halt` is seen, which cancels it. The callback may
+/// run on any thread handling events (a pipelined write's too): it only
+/// records the outcome, and the bytes are passed on here.
+fn read_until_stopped(
+    ctx: &Context,
+    handle: &DeviceHandle<Context>,
+    endpoint: u8,
+    interrupt: bool,
+    size: usize,
+    halt: &AtomicBool,
+    sink: &Sink,
+) {
+    use rusb::constants::*;
+    use rusb::ffi;
+    use std::sync::atomic::AtomicI32;
+    struct Outcome { done: AtomicI32, status: AtomicI32, length: AtomicI32 }
+    extern "system" fn done(t: *mut ffi::libusb_transfer) {
+        unsafe {
+            let o = &*((*t).user_data as *const Outcome);
+            o.status.store((*t).status, Ordering::SeqCst);
+            o.length.store((*t).actual_length, Ordering::SeqCst);
+            o.done.store(1, Ordering::SeqCst);
+        }
+    }
+    let mut buf = vec![0u8; size.clamp(1, 1 << 20)];
+    let outcome = Box::new(Outcome { done: AtomicI32::new(0), status: AtomicI32::new(0), length: AtomicI32::new(0) });
+    let t = unsafe { ffi::libusb_alloc_transfer(0) };
+    if t.is_null() {
+        sink(Event::End("libusb_alloc_transfer failed".into()));
+        return;
+    }
+    // A device that went away ends the reading at once; any other error (a
+    // stalled or aborted pipe) is retried, the pipe cleared, and ends it only
+    // when it keeps failing.
+    let mut failures = 0u32;
+    let end = loop {
+        if halt.load(Ordering::Relaxed) {
+            break None;
+        }
+        outcome.done.store(0, Ordering::SeqCst);
+        let r = unsafe {
+            (*t).dev_handle = handle.as_raw();
+            (*t).endpoint = endpoint;
+            (*t).transfer_type = if interrupt { LIBUSB_TRANSFER_TYPE_INTERRUPT } else { LIBUSB_TRANSFER_TYPE_BULK };
+            (*t).timeout = 0;
+            (*t).flags = 0;
+            (*t).length = buf.len() as i32;
+            (*t).buffer = buf.as_mut_ptr();
+            (*t).callback = done;
+            (*t).user_data = &*outcome as *const Outcome as *mut libc::c_void;
+            (*t).num_iso_packets = 0;
+            ffi::libusb_submit_transfer(t)
+        };
+        if r != 0 {
+            if r == LIBUSB_ERROR_NO_DEVICE || failures >= 20 {
+                break Some(format!("{} (after {failures} retries)", rusb_error(r)));
+            }
+            failures += 1;
+            std::thread::sleep(Duration::from_millis(20));
+            continue;
+        }
+        let mut cancelled = false;
+        while outcome.done.load(Ordering::SeqCst) == 0 {
+            if !cancelled && halt.load(Ordering::Relaxed) {
+                unsafe { ffi::libusb_cancel_transfer(t) };
+                cancelled = true;
+            }
+            let tv = libc::timeval { tv_sec: 0, tv_usec: 100_000 };
+            unsafe { ffi::libusb_handle_events_timeout_completed(ctx.as_raw(), &tv, outcome.done.as_ptr()) };
+        }
+        match outcome.status.load(Ordering::SeqCst) {
+            LIBUSB_TRANSFER_COMPLETED => {
+                failures = 0;
+                let n = (outcome.length.load(Ordering::SeqCst).max(0) as usize).min(buf.len());
+                if !halt.load(Ordering::Relaxed) {
+                    sink(Event::Data(buf[..n].to_vec()));
+                }
+            }
+            _ if halt.load(Ordering::Relaxed) => break None,
+            LIBUSB_TRANSFER_NO_DEVICE => break Some(format!("No such device (it may have been disconnected) (after {failures} retries)")),
+            LIBUSB_TRANSFER_OVERFLOW => failures = 0,
+            status => {
+                if failures >= 20 {
+                    break Some(format!("transfer status {status} (after {failures} retries)"));
+                }
+                failures += 1;
+                if status == LIBUSB_TRANSFER_STALL {
+                    let _ = handle.clear_halt(endpoint);
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+    };
+    unsafe { ffi::libusb_free_transfer(t) };
+    if let Some(why) = end {
+        if !halt.load(Ordering::Relaxed) {
+            sink(Event::End(why));
+        }
+    }
+}
+
+fn rusb_error(code: i32) -> String {
+    match code {
+        rusb::constants::LIBUSB_ERROR_NO_DEVICE => "No such device (it may have been disconnected)".into(),
+        rusb::constants::LIBUSB_ERROR_BUSY => "Resource busy".into(),
+        rusb::constants::LIBUSB_ERROR_PIPE => "Pipe error".into(),
+        c => format!("libusb error {c}"),
     }
 }

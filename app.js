@@ -640,6 +640,13 @@ async function runFlow() {
     // the recovery's files first: a page updated since it was opened finds
     // them gone while the unit is still on stock
     const assets = await prep.loadAssets({ signal, unit });
+    // The app's USB access first (on macOS its administrator prompt): a stock
+    // loader kept waiting through the prompt stopped answering (a P1 HD VRX,
+    // 2026-12-16), so the unit restarts only once the access is there.
+    if (globalThis.fpvosDesktop?.usb?.ready) {
+      setStep('restart', { detail: 'Asking for USB access…' });
+      await globalThis.fpvosDesktop.usb.ready();
+    }
     if (f.inLoader) done('restart', 'Already in its bootloader');
     else {
       setStep('restart', { detail: 'Asking stock to restart…' });

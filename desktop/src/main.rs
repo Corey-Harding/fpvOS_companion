@@ -38,6 +38,7 @@ mod serial;
 mod usb;
 
 use serde_json::json;
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -116,9 +117,19 @@ fn header<T: std::str::FromStr>(req: &Request<'_>, name: &str) -> Result<T, Stri
         .ok_or_else(|| format!("missing {name}"))
 }
 
-fn raw_body<'a>(req: &'a Request<'_>) -> Result<&'a [u8], String> {
+/// A command's bytes. Tauri sends them raw over its ipc:// fetch, but on
+/// macOS WebKit refuses that fetch from an https page (the live site): every
+/// call there goes by postMessage instead, which carries the bytes as a JSON
+/// array of numbers. Both are the same bytes.
+fn raw_body<'a>(req: &'a Request<'_>) -> Result<Cow<'a, [u8]>, String> {
     match req.body() {
-        tauri::ipc::InvokeBody::Raw(b) => Ok(b),
+        tauri::ipc::InvokeBody::Raw(b) => Ok(Cow::Borrowed(b)),
+        tauri::ipc::InvokeBody::Json(serde_json::Value::Array(a)) => a
+            .iter()
+            .map(|v| v.as_u64().and_then(|n| u8::try_from(n).ok()))
+            .collect::<Option<Vec<u8>>>()
+            .map(Cow::Owned)
+            .ok_or_else(|| "expected bytes".into()),
         _ => Err("expected bytes".into()),
     }
 }
@@ -186,7 +197,7 @@ fn serial_open(state: State<'_, serial::Serial>, path: String, baud_rate: u32, o
 
 #[tauri::command(async)]
 fn serial_write(state: State<'_, serial::Serial>, request: Request<'_>) -> Result<(), String> {
-    state.write(header(&request, "x-port")?, raw_body(&request)?)
+    state.write(header(&request, "x-port")?, &raw_body(&request)?)
 }
 
 #[tauri::command(async)]
@@ -246,7 +257,7 @@ fn usb_control_in(state: State<'_, Usb>, handle: u32, setup: usb::Setup, length:
 fn usb_control_out(state: State<'_, Usb>, request: Request<'_>) -> Result<(), String> {
     let setup: String = header(&request, "x-setup")?;
     let setup = serde_json::from_str(&setup).map_err(|e| e.to_string())?;
-    state.backend()?.control_out(header(&request, "x-device")?, setup, raw_body(&request)?)
+    state.backend()?.control_out(header(&request, "x-device")?, setup, &raw_body(&request)?)
 }
 
 /// One packet to x-endpoint, or with x-batch several, each its own transfer,
@@ -254,7 +265,7 @@ fn usb_control_out(state: State<'_, Usb>, request: Request<'_>) -> Result<(), St
 #[tauri::command(async)]
 fn usb_out(state: State<'_, Usb>, request: Request<'_>) -> Result<(), String> {
     let (h, ep, body): (u32, u8, _) = (header(&request, "x-device")?, header(&request, "x-endpoint")?, raw_body(&request)?);
-    let packets = if request.headers().get("x-batch").is_some() { batch(body)? } else { vec![body] };
+    let packets = if request.headers().get("x-batch").is_some() { batch(&body)? } else { vec![&body[..]] };
     state.backend()?.out(h, ep, &packets)
 }
 
@@ -301,7 +312,7 @@ fn net_connect(state: State<'_, net::Net>, link: net::Link, on_event: Channel) -
 
 #[tauri::command(async)]
 fn net_write(state: State<'_, net::Net>, request: Request<'_>) -> Result<(), String> {
-    state.write(header(&request, "x-conn")?, raw_body(&request)?)
+    state.write(header(&request, "x-conn")?, &raw_body(&request)?)
 }
 
 #[tauri::command(async)]
@@ -313,7 +324,7 @@ fn net_close(state: State<'_, net::Net>, id: u32) -> Result<(), String> {
 #[tauri::command]
 fn blob_put(state: State<'_, Blobs>, request: Request<'_>) -> Result<u32, String> {
     let id = state.1.fetch_add(1, Ordering::Relaxed) + 1;
-    state.0.lock().unwrap().insert(id, raw_body(&request)?.to_vec());
+    state.0.lock().unwrap().insert(id, raw_body(&request)?.into_owned());
     Ok(id)
 }
 
