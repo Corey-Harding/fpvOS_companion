@@ -99,9 +99,9 @@
   #unit-more { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--line); }
   #unit-info { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 0; margin: 0; }
   #unit-info dt { font-size: 10.5px; padding: 0; margin-right: 6px; }
-  /* the way back to stock, under a line of its own (the details' line when they show) */
-  #stock-moved { margin: 10px 0 0; }
-  #unit-more[hidden] + #stock-moved { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--line); }
+  /* the way back to stock: the card's last row, under a line of its own */
+  #device > #stock-return { margin-top: 18px; padding-bottom: 0; }
+  #unit-more:not([hidden]) + #stock-return { margin-top: 12px; }
   #unit-info dd { font: 12px/1.5 var(--mono); color: color-mix(in srgb, var(--quiet) 40%, var(--text)); margin-right: 16px; }
   section.quiet { background: none; }
   #developer h3 { margin: 18px 0 4px; font-size: 13px; font-weight: 600; letter-spacing: 0.16em; text-transform: uppercase; }
@@ -207,9 +207,10 @@
   .tile-sub:empty { display: none; }
   .tile-arrow { align-self: center; color: var(--accent); font-size: 20px; }
   #to-tile .picker { flex: none; }
-  .choose-links { display: flex; justify-content: center; gap: 18px; margin: 10px 0 0; font-size: 12.5px; }
-  .choose-links a { color: var(--accent); font-size: 12px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; text-decoration: none; }
-  .choose-links a:hover { text-decoration: underline; }
+  .tile-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; }
+  #choose-file { padding: 6px 12px; font-size: 12px; }
+  .tile-actions a { color: var(--accent); font-size: 12px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; text-decoration: none; }
+  .tile-actions a:hover { text-decoration: underline; }
   @media (max-width: 560px) { #choose { grid-template-columns: 1fr; } .tile-arrow { justify-self: center; transform: rotate(90deg); } }
   /* the card's title row: the unit's kind, what the card does, the catalog box */
   .device-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
@@ -227,6 +228,10 @@
   }
   .picker .name { flex: 1 1 auto; min-width: 0; }
   #release-button .name { overflow: hidden; text-overflow: ellipsis; }
+  /* in the button the name keeps its line; its tags go under it, never over it */
+  #release-button { flex-wrap: wrap; row-gap: 6px; }
+  #release-button .name { flex: 1 0 100%; }
+  #release-button .tag { margin-left: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
   /* tags that leave the name too little room go under it: never a name a letter per line */
   #release-list .name { white-space: normal; overflow-wrap: break-word; flex: 1 1 12em; }
   .picker .name small { display: block; margin-top: 2px; color: var(--quiet); font-size: 12px; }
@@ -361,7 +366,10 @@
   #flow-result strong { font-size: 17px; }
   #flow-result[data-kind="done"] strong { color: var(--accent); }
   #flow-result[data-kind="failed"] { background: color-mix(in srgb, var(--error) 14%, transparent); }
-  #flow-file-row { margin: 0 0 18px; }
+  #card-exit { display: block; margin: 0 0 14px; }
+  #flow-password-row { margin: 16px 0 18px; }
+  #flow-password-row label { display: grid; gap: 6px; color: var(--quiet); font-size: 13.5px; }
+  #flow-password { max-width: 320px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--ground); color: var(--text); font: inherit; }
   #flow-note { max-width: 440px; margin: 0 auto 6px; }
   .flow-links { margin: 6px 0 0; }
   #start[data-flow] > details { text-align: left; }
@@ -420,19 +428,32 @@
      (body[data-view], from the address's #). */
   a.brand { color: inherit; text-decoration: none; }
   /* the connected unit and Connect / Disconnect, on every view */
-  .header-right { margin-left: auto; min-width: 0; display: flex; align-items: center; gap: 14px; }
+  .header-right { margin-left: auto; min-width: 0; display: flex; align-items: center; gap: 14px; position: relative; }
+  /* The desktop app's units on USB, beside Connect, on every view (app.js renderDevices) */
+  #device-select { flex: 0 1 auto; min-width: 0; max-width: 260px; height: 36px; margin: 0; padding: 0 30px 0 12px; border-radius: 9px;
+    background: var(--panel); border: 1px solid var(--line); color: var(--text); font: inherit; font-size: 13.5px; text-overflow: ellipsis; }
+  #device-select:disabled { color: var(--text); opacity: 1; cursor: default; }
+  #device-select[data-empty] { color: var(--quiet); }
+  #device-select[hidden] { display: none; }
   .header-unit { min-width: 0; text-align: right; line-height: 1.25; }
   #header-unit-name { color: var(--text); font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #header-unit-name .temp { font-size: 0.86em; }
   #header-unit-firmware { color: var(--data); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   @media (max-width: 560px) { #header-unit-firmware { display: none; } }
   #header-connect { flex: none; position: relative; width: 36px; height: 36px; padding: 0; border-radius: 9px; display: grid; place-items: center; }
-  #header-connect svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  #header-connect svg { grid-area: 1 / 1; width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
   #header-connect .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  /* one of three icons: apart (Connect), joined (connected), cut (Disconnect, on hover) */
+  #header-connect .icon-on, #header-connect .icon-cut, #header-connect[data-connected] .icon-off { display: none; }
+  #header-connect[data-connected] .icon-on { display: block; }
+  #header-connect[data-connected]:hover:not(:disabled) .icon-on { display: none; }
+  #header-connect[data-connected]:hover:not(:disabled) .icon-cut { display: block; }
   #header-connect:not([data-connected]) { background: var(--accent); border-color: var(--accent); color: var(--ground); }
   #header-connect:not([data-connected]):hover:not(:disabled) { color: var(--ground); filter: brightness(1.08); }
-  #header-connect[data-connected] { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
-  #header-connect[data-connected]:hover:not(:disabled) { color: var(--error); border-color: var(--error); }
+  #header-connect[data-connecting] { animation: connecting 1s ease-in-out infinite alternate; }
+  @keyframes connecting { from { opacity: 1; } to { opacity: 0.45; } }
+  #header-connect[data-connected] { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); border-color: var(--accent); box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 35%, transparent); }
+  #header-connect[data-connected]:hover:not(:disabled) { color: var(--error); border-color: var(--error); background: color-mix(in srgb, var(--error) 10%, transparent); box-shadow: none; }
   .view-back { display: inline-block; margin: 0 0 14px; color: var(--accent); font-size: 12px; font-weight: 600;
     letter-spacing: 0.12em; text-transform: uppercase; text-decoration: none; }
   .view-back:hover { color: var(--text); }
@@ -632,8 +653,14 @@
       <div id="header-unit-name"></div>
       <div id="header-unit-firmware"></div>
     </div>
-    <!-- a plug: lime to connect, outlined once connected (its words for screen readers and the tooltip) -->
-    <button id="header-connect" title="Connect" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 2.5v5M15 2.5v5M6 7.5h12v4a6 6 0 0 1-12 0v-4ZM12 17.5v4"/></svg><span class="label">Connect</span></button>
+    <!-- the desktop app: the units on USB, the one Connect opens (app.js renderDevices) -->
+    <select id="device-select" aria-label="Unit on USB" hidden></select>
+    <!-- Connect / Disconnect as an icon: plug apart (lime), plug in (outlined, lit), cut (hover, red) -->
+    <button id="header-connect" title="Connect" hidden>
+      <svg class="icon-off" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21l3.5-3.5M17.5 6.5 21 3M7.5 11.5 5.8 13.2a3.5 3.5 0 0 0 0 5l0 0a3.5 3.5 0 0 0 5 0l1.7-1.7zM16.5 12.5l1.7-1.7a3.5 3.5 0 0 0 0-5l0 0a3.5 3.5 0 0 0-5 0L11.5 7.5zM10 10l-1.5-1.5M14 14l1.5 1.5"/></svg>
+      <svg class="icon-on" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21l4-4M17 7l4-4M8.5 10.5l5 5-1.8 1.8a3.5 3.5 0 0 1-5 0l0 0a3.5 3.5 0 0 1 0-5zM15.5 13.5l-5-5 1.8-1.8a3.5 3.5 0 0 1 5 0l0 0a3.5 3.5 0 0 1 0 5zM10 12l-1.5-1.5M12 14l1.5 1.5"/></svg>
+      <svg class="icon-cut" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21l3.5-3.5M17.5 6.5 21 3M7.5 11.5 5.8 13.2a3.5 3.5 0 0 0 0 5l0 0a3.5 3.5 0 0 0 5 0l1.7-1.7zM16.5 12.5l1.7-1.7a3.5 3.5 0 0 0 0-5l0 0a3.5 3.5 0 0 0-5 0L11.5 7.5zM9 3v3M3 9h3M15 21v-3M21 15h-3"/></svg>
+      <span class="label">Connect</span></button>
   </div>
 </div></header>
 
@@ -708,12 +735,13 @@
         <div id="config-why" class="notice" hidden></div>
       </div>
     </section>
-    <!-- The unit's own settings: its clock, the radio's device mode, the way back
-         to stock. One row per setting: what it is and where it stands, then its action. -->
-    <!-- The unit's settings, a tab per group; more groups become more tabs. -->
+    <!-- The unit's own settings: its clock and the radio's device mode. One row
+         per setting: what it is and where it stands, then its action. -->
+    <!-- The unit's settings, a tab per group (the unit's own first, then the HUD
+         layout); more groups become more tabs. -->
     <nav class="config-tabs" id="config-tabs" role="tablist" aria-label="Settings" hidden>
-      <button role="tab" id="tab-hud" data-tab="hud" aria-controls="hud-layout">HUD layout</button>
       <button role="tab" id="tab-unit" data-tab="unit" aria-controls="unit-settings">Unit</button>
+      <button role="tab" id="tab-hud" data-tab="hud" aria-controls="hud-layout">HUD layout</button>
     </nav>
     <section class="panel" id="unit-settings" role="tabpanel" aria-labelledby="tab-unit" hidden>
       <div class="panel-head"><h2>Unit</h2></div>
@@ -731,14 +759,6 @@
           <button id="mode-normal" role="radio">Normal</button>
           <button id="mode-bridge" role="radio">Bridge</button>
         </div>
-      </div>
-      <!-- Back to the unit's stock firmware: a bank switch where stock is kept
-           (the Lite, P1 Air, SteadyDigital), else how stock comes back. -->
-      <div class="tool" id="stock-return" hidden>
-        <svg class="tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14l-4-4 4-4"/><path d="M5 10h11a4 4 0 1 1 0 8h-1"/></svg>
-        <div><span class="tool-name">Stock firmware</span><p id="stock-return-note"></p></div>
-        <button id="stock-switch" class="solid">Switch to stock</button>
-        <button id="stock-recipe" hidden>Through the USB loader</button>
       </div>
     </section>
     <!-- The Canopy HUD's layout: what each spot shows, or nothing (hud-config.js). -->
@@ -788,8 +808,6 @@
       <!-- a stock unit's install: each step runs on its own; where the
            browser needs a click to show a device, its row shows a button -->
       <ol id="flow-list" class="checklist" hidden></ol>
-      <p id="flow-file-row" hidden><label>This page lists no fpvOS release for this unit. Its fpvOS file (.fwu):
-        <input type="file" id="flow-file" accept=".fwu"></label></p>
       <div id="flow-result" role="status" aria-live="polite" hidden></div>
       <div class="flow-actions" id="flow-actions" hidden>
         <button id="flow-go" class="solid big">Install fpvOS</button>
@@ -809,7 +827,7 @@
         <ul id="catalog-list" role="listbox" aria-label="Firmware catalogs" hidden></ul>
       </form>
     </div>
-    <p class="lead landing">Plug your device into this computer with a USB cable, then press the plug button at the top right.</p>
+    <p class="lead landing" id="start-lead">Plug your device into this computer with a USB cable, then press the plug button at the top right.</p>
     <table class="supported landing" id="supported">
       <caption>Supported<a id="ratings-link" class="caption-link" href="#ratings">· ratings ⓘ</a></caption>
       <colgroup><col style="width: 84px"><col style="width: 190px"><col style="width: 66px"><col style="width: 56px"><col></colgroup>
@@ -901,6 +919,8 @@
 
   <!-- Connected: what it is, what it runs, and the one thing to do. -->
   <section class="panel" id="device" hidden>
+    <!-- before a stock install starts (the card shows its firmware choice): back to the devices -->
+    <button id="card-exit" class="link" hidden>← All devices</button>
     <!-- what this card does for the unit (its kind's glyph, Install / Update / Reinstall
          fpvOS), and on its right the firmware catalog box (moved here from the landing's heading) -->
     <div class="panel-head" id="device-head">
@@ -923,7 +943,7 @@
     <p id="installs-elsewhere" class="note" hidden>The VRX Pro installs fpvOS from an SD card: write
       <a class="vrxpro-card" href="https://github.com/gehee/fpvOS/releases/download/2026.11.beta1/fpvos-ascent-vrxpro-2026.11.beta1.img.xz">its microSD image ↗</a>
       to a card, as the <a href="https://github.com/gehee/fpvOS/blob/main/docs/INSTALL.md" target="_blank" rel="noopener">install guide</a> says.
-      Its clock, device mode and the way back to stock are in <a href="#configure">Configuration</a>.</p>
+      Its clock and device mode are in <a href="#configure">Configuration</a>; its way back to stock is below.</p>
     <!-- In bridge mode the radio is another device's: nothing to install, and
          the way back is Configuration's device mode. -->
     <p id="bridge-note" class="notice" hidden>It is in bridge mode: its radio is on USB for another device, and
@@ -946,11 +966,15 @@
           <ul id="release-list" role="listbox" aria-labelledby="release-label" tabindex="-1" hidden></ul>
         </div>
         <div id="to-sub" class="tile-sub"></div>
+        <!-- a file of your own in place of a listed release; the release's notes -->
+        <div class="tile-actions"><button id="choose-file" type="button">Choose a file…</button><a id="release-notes" href="" target="_blank" rel="noopener" hidden>What's new ↗</a></div>
       </div>
       <select id="release" hidden></select>
       <input id="file" type="file" accept=".img,.fwu,.zip,.xz,.gz,.tgz,.txz,.tar" hidden>
     </div>
-    <p class="choose-links"><button id="choose-file" class="link">Choose a local file instead</button><a id="release-notes" href="" target="_blank" rel="noopener" hidden>What's new ↗</a></p>
+    <!-- a stock install's root password (a development build has none built in) -->
+    <p id="flow-password-row" hidden><label><span id="flow-password-label"></span>
+      <input type="password" id="flow-password" autocomplete="off" spellcheck="false"></label></p>
     <ul id="checks" class="checks" hidden></ul>
     <div id="unlock-options" hidden>
       <label><input id="unlock-before-flash" type="checkbox"><span id="unlock-label"></span></label>
@@ -993,8 +1017,14 @@
     <button id="result-log" class="link" hidden>Copy the log for a bug report</button>
     <!-- what a stock unit reports of itself, on one line -->
     <div id="unit-more"><dl id="unit-info" hidden></dl></div>
-    <!-- Back to stock is Configuration's (its Unit tab): said here, with the way there -->
-    <p id="stock-moved" class="note" hidden>Back to stock firmware: in <a href="#configure">Configuration</a>, under Unit.</p>
+    <!-- Back to the unit's stock firmware: a bank switch where stock is kept
+         (the Lite, P1 Air, SteadyDigital), else how stock comes back. -->
+    <div class="tool" id="stock-return" hidden>
+      <svg class="tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14l-4-4 4-4"/><path d="M5 10h11a4 4 0 1 1 0 8h-1"/></svg>
+      <div><span class="tool-name">Stock firmware</span><p id="stock-return-note"></p></div>
+      <button id="stock-switch" class="solid">Switch to stock</button>
+      <button id="stock-recipe" hidden>Through the USB loader</button>
+    </div>
   </section>
   </div>
 

@@ -68,17 +68,18 @@ pub struct Output {
 /// What a refused password is reported as (the window then asks for one).
 pub const PASSWORD_REFUSED: &str = "the unit did not accept the password";
 
-/// Connect over `socket`, log in as `user` with `password`, run `command`
+/// Connect over `socket`, log in as `user` with the first of `passwords` the
+/// unit takes (each in turn, on the one connection), run `command`
 /// with `input` as its standard input (if any), and return its output.
 pub fn run<S: Socket>(
     socket: S,
     user: &str,
-    password: &str,
+    passwords: &[&str],
     command: &str,
     input: Option<&mut dyn Read>,
     on_event: &mut dyn FnMut(Event),
 ) -> Result<Output, String> {
-    run_within(socket, user, password, command, input, on_event, CALL_TIMEOUT, QUIET_LIMIT)
+    run_within(socket, user, passwords, command, input, on_event, CALL_TIMEOUT, QUIET_LIMIT)
 }
 
 /// `run`, with how long one call may block and how long the command may stay
@@ -91,7 +92,7 @@ fn has_ssh_rsa(sess: &Session) -> bool {
 fn run_within<S: Socket>(
     socket: S,
     user: &str,
-    password: &str,
+    passwords: &[&str],
     command: &str,
     input: Option<&mut dyn Read>,
     on_event: &mut dyn FnMut(Event),
@@ -123,14 +124,16 @@ fn run_within<S: Socket>(
         let hex: String = hash.iter().map(|b| format!("{b:02x}")).collect();
         on_event(Event::HostKey(&hex));
     }
-    sess.userauth_password(user, password).map_err(|e| {
-        if e.code() == ssh2::ErrorCode::Session(-18) {
-            // LIBSSH2_ERROR_AUTHENTICATION_FAILED
-            PASSWORD_REFUSED.to_string()
-        } else {
-            format!("ssh login: {e}")
+    // each password in turn (dropbear takes several tries on one connection)
+    for password in passwords {
+        match sess.userauth_password(user, password) {
+            Ok(()) if sess.authenticated() => break,
+            Ok(()) => {}
+            // LIBSSH2_ERROR_AUTHENTICATION_FAILED: the next one
+            Err(e) if e.code() == ssh2::ErrorCode::Session(-18) => {}
+            Err(e) => return Err(format!("ssh login: {e}")),
         }
-    })?;
+    }
     if !sess.authenticated() {
         return Err(PASSWORD_REFUSED.into());
     }
@@ -263,12 +266,12 @@ mod tests {
         };
         check("tcp", &|cmd, input| {
             let s = TcpStream::connect(&addr).map_err(|e| e.to_string())?;
-            run(s, &user, &pass, cmd, input, &mut |_| {})
+            run(s, &user, &[pass.as_str()], cmd, input, &mut |_| {})
         });
         #[cfg(unix)]
         check("socket pair", &|cmd, input| {
             let s = relayed(TcpStream::connect(&addr).map_err(|e| e.to_string())?);
-            run(s, &user, &pass, cmd, input, &mut |_| {})
+            run(s, &user, &[pass.as_str()], cmd, input, &mut |_| {})
         });
     }
 
@@ -284,7 +287,7 @@ mod tests {
         let (call, long, short) = (Duration::from_secs(1), Duration::from_secs(60), Duration::from_secs(2));
         let mut quiet = 0;
         let s = TcpStream::connect(&addr).unwrap();
-        let out = run_within(s, &user, &pass, "echo a; sleep 4; echo b; exit 5", None, &mut |e| {
+        let out = run_within(s, &user, &[pass.as_str()], "echo a; sleep 4; echo b; exit 5", None, &mut |e| {
             if let Event::Quiet(_) = e {
                 quiet += 1;
             }
@@ -294,7 +297,7 @@ mod tests {
         assert!(out.text.contains('a') && out.text.contains('b'), "{}", out.text);
         assert!(quiet >= 2, "quiet noted {quiet} times");
         let s = TcpStream::connect(&addr).unwrap();
-        let err = run_within(s, &user, &pass, "sleep 8", None, &mut |_| {}, call, short).unwrap_err();
+        let err = run_within(s, &user, &[pass.as_str()], "sleep 8", None, &mut |_| {}, call, short).unwrap_err();
         assert!(err.contains("said nothing for"), "{err}");
     }
 
@@ -305,7 +308,7 @@ mod tests {
             panic!("set FPVOS_SSH_TEST=host:port:user:password");
         };
         let s = TcpStream::connect(&addr).unwrap();
-        let err = run(s, &user, "definitely-wrong", "true", None, &mut |_| {}).unwrap_err();
+        let err = run(s, &user, &["definitely-wrong", "also-wrong"], "true", None, &mut |_| {}).unwrap_err();
         assert!(err.contains("did not accept the password"), "{err}");
     }
 }

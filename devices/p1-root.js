@@ -10,8 +10,11 @@
 // on flash and that its bundles come from. A unit on any other version is
 // refused, unless the page is opened with ?dev (a developer's own build
 // from 215bf29 or later): then it is a warning.
-// Add the commit of each new P1 release here.
-export const P1_ROOT_FROM_FLASH = Object.freeze(['215bf29', 'e66ce7c', '8f40bc8', 'ee0531f']);
+// Add the commit of each new P1 release here, and of each installer the page
+// ships (the installers over SSH, which report their version: the P1 ground's,
+// assets/p1-gnd-updater/bootstrap-v1, 4611b3b; the P1 Air's,
+// assets/p1-updater/bootstrap-v1, ea444dd).
+export const P1_ROOT_FROM_FLASH = Object.freeze(['215bf29', 'e66ce7c', '8f40bc8', 'ee0531f', '4611b3b', 'ea444dd']);
 
 // A release built clean on its tag reports the tag alone ("2026.12.alpha3",
 // scripts/fpvos-version), no commit. Every release from 2026.12 on carries

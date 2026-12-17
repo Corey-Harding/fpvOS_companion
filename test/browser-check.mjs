@@ -35,7 +35,13 @@ async function connectedPage(query = '') {
   await js("document.querySelector('#image-details').open = true");   // a chosen file's details
 }
 
-// A stock unit from Connect: its card takes the page, ready to start.
+// Configuration opens on the unit's own tab: open the HUD layout, its second.
+async function toHud() {
+  await until("document.body.dataset.view === 'configure' && !document.querySelector('#tab-hud').hidden && !document.querySelector('#config-tabs').hidden", 10000, 'the HUD layout tab');
+  await js("document.querySelector('#tab-hud').click()");
+}
+
+// A stock unit from Connect: the unit card, ready to start (its checklist once started).
 async function stockCard(query, unitName) {
   await cdp('Page.navigate', { url: `${base}${query}` });
   await until("document.readyState === 'complete' && !document.querySelector('#header-connect').hidden", 10000, 'stock page');
@@ -44,14 +50,14 @@ async function stockCard(query, unitName) {
     await until("document.querySelector('#unit-choice').open", 3000, 'which stock P1');
     await js(`[...document.querySelectorAll('#unit-choice-options button')].find((b) => b.textContent === ${JSON.stringify(unitName)}).click()`);
   }
-  await until("!document.querySelector('#flow').hidden && !document.querySelector('#flow-list').hidden", 3000, 'install card');
+  await until("!document.querySelector('#device').hidden && document.querySelector('#device-title').textContent === 'Install fpvOS'", 3000, 'install card');
 }
 
-// the test catalog lists no P1 Air release: the card asks for its file
+// the test catalog lists no P1 Air release: the card asks for a local file
 async function flowFile(file) {
-  if (await js("document.querySelector('#flow-file-row').hidden")) throw new Error('With no release listed, the card must ask for the unit\'s file.');
+  if (!await js("document.querySelector('#flash').disabled && /choose a file/i.test(document.querySelector('#hint').textContent)")) throw new Error('With no release listed, the card must ask for the unit\'s file.');
   const { root: doc } = await cdp('DOM.getDocument');
-  const { nodeId } = await cdp('DOM.querySelector', { nodeId: doc.nodeId, selector: '#flow-file' });
+  const { nodeId } = await cdp('DOM.querySelector', { nodeId: doc.nodeId, selector: '#file' });
   await cdp('DOM.setFileInputFiles', { nodeId, files: [file] });
 }
 
@@ -60,10 +66,14 @@ async function p1PreparationControls() {
   await stockCard('?device=p1stock', 'BETAFPV P1 Air');
   // nothing happens before the one button
   if (await js("Array.isArray(window.__fake.p1RebootRaw)")) throw new Error('The unit was restarted before Install was pressed.');
-  if (!await js("[...document.querySelectorAll('#flow-list li')].every((li) => li.dataset.state === 'todo') && document.querySelector('#flow-go').textContent === 'Install fpvOS'")) throw new Error('The card must start with every step to do and one Install button.');
+  if (!await js("document.querySelector('#flow').checkVisibility() === false && /stock firmware/i.test(document.querySelector('#from-name').textContent)")) throw new Error('The card must start as the unit card, stock firmware on the left.');
   await flowFile(p1Fwu);
+  await until("!document.querySelector('#flash').disabled && /Install fpvOS/.test(document.querySelector('#flash').textContent)", 3000, 'Install for the file');
+  await shot('p1-ready-card');
   await js(`navigator.hid.requestDevice = () => new Promise(resolve => { window.resolveP1Chooser = resolve; });
-    document.querySelector('#flow-go').click();`);
+    document.querySelector('#flash').click();`);
+  // once started: the checklist, every step on its own
+  await until("!document.querySelector('#flow-list').hidden && document.querySelector('#device').hidden", 3000, 'the checklist');
   // step 1 runs by itself, then step 2 waits for its chooser behind a button in its row
   await until("Array.isArray(window.__fake.p1RebootRaw) && document.querySelector('#flow-list li:nth-child(1)').dataset.state === 'done'", 8000, 'step 1 done');
   await until("document.querySelector('#flow-list li:nth-child(2)').dataset.state === 'active' && document.querySelector('#flow-list li:nth-child(2) button.pick')", 8000, 'step 2 asks for the device');
@@ -88,9 +98,11 @@ async function steadyDigitalStockDetection() {
   if (!await js("document.querySelector('#unit-info').hidden")) fail.push('stock SteadyDigital auto-connected as a device');
   if (!await js("document.querySelector('#flow').hidden")) fail.push('install card shown before a stock SteadyDigital was found');
   await stockCard('?device=sdstock');
-  if (!await js("/Skyzone SteadyDigital/.test(document.querySelector('#flow-title').textContent) && !/P1/.test(document.querySelector('#flow').textContent)")) fail.push('card names the wrong board');
+  if (!await js("/Skyzone SteadyDigital/.test(document.querySelector('#from-sub').textContent) && !/P1/.test(document.querySelector('#device').textContent)")) fail.push('card names the wrong board');
   await flowFile(p1Fwu);
-  await js("navigator.hid.requestDevice = () => new Promise(() => {}); document.querySelector('#flow-go').click()");
+  await until("!document.querySelector('#flash').disabled", 3000, 'Install for the file');
+  await js("navigator.hid.requestDevice = () => new Promise(() => {}); document.querySelector('#flash').click()");
+  await until("/Skyzone SteadyDigital/.test(document.querySelector('#flow-title').textContent)", 3000, 'the checklist');
   await until("Array.isArray(window.__fake.p1RebootRaw)", 8000, 'restart sent');
   if (String(await js("window.__fake.p1RebootRaw")) !== String([0xaa, 5, 0, 0x1d, 0, 0, 0xcc, 0xeb, 0xaa])) fail.push('wrong SteadyDigital restart bytes');
   await until("document.querySelector('#flow-list li:nth-child(1)').dataset.state === 'done' && document.querySelector('#flow-list li:nth-child(2)').dataset.state === 'active'", 8000, 'steps walked');
@@ -191,16 +203,16 @@ async function p1StockDetection() {
   if (await js("Array.isArray(window.__fake.p1RebootRaw)")) fail.push('a reboot was sent before the unit was chosen');
   await shot('p1-stock-choice');
   await js("document.querySelector('#unit-choice-options button').click()");
-  await until("!document.querySelector('#flow-list').hidden", 3000, 'install card');
-  // the card takes the page: no device list, no Connect; centered, one main button
-  if (!await js("document.querySelector('#start').hasAttribute('data-flow') && getComputedStyle(document.querySelector('table.supported')).display === 'none' && document.querySelector('#header-connect').hidden")) fail.push('the install card did not take the page');
-  if (!await js("/P1 Air/.test(document.querySelector('#flow-title').textContent) && document.querySelectorAll('#flow-list li').length === 5")) fail.push('card title or steps wrong');
-  if (!await js("/stock firmware 1\\.0\\.44/.test(document.querySelector('#flow-note').textContent)")) fail.push('card lacks the supported-version scope');
-  if (!await js("(() => { const b = document.querySelector('#flow-go').getBoundingClientRect(), c = document.querySelector('#flow').getBoundingClientRect(); return Math.abs((b.left + b.right) / 2 - (c.left + c.right) / 2) < 2; })()")) fail.push('the Install button is not centered');
+  await until("!document.querySelector('#device').hidden && document.querySelector('#device-title').textContent === 'Install fpvOS'", 3000, 'install card');
+  // the unit card takes the page: no device list, no Connect; one main button
+  if (!await js("document.querySelector('#start').hidden && document.querySelector('#header-connect').hidden")) fail.push('the install card did not take the page');
+  if (!await js("/P1 Air/.test(document.querySelector('#from-sub').textContent) && document.querySelectorAll('#flow-list li').length === 5")) fail.push('card unit or steps wrong');
+  if (!await js("/stock firmware 1\\.0\\.44/.test(document.querySelector('#hint').textContent)")) fail.push('card lacks the supported-version scope');
+  if (!await js("(() => { const b = document.querySelector('#flash').getBoundingClientRect(), c = document.querySelector('#device').getBoundingClientRect(); return Math.abs((b.left + b.right) / 2 - (c.left + c.right) / 2) < 2; })()")) fail.push('the Install button is not centered');
   if (await js("Array.isArray(window.__fake.p1RebootRaw)")) fail.push('a reboot was sent before Install');
   await shot('p1-stock-detection');
-  await js("document.querySelector('#flow-exit').click()");
-  if (!await js("document.querySelector('#flow').hidden && !document.querySelector('#header-connect').hidden")) fail.push('All devices did not leave the card');
+  await js("document.querySelector('#card-exit').click()");
+  if (!await js("document.querySelector('#flow').hidden && document.querySelector('#device').hidden && !document.querySelector('#header-connect').hidden")) fail.push('All devices did not leave the card');
   // the same port as a ground unit: cancelling the choice does nothing; a ground unit gets its own wording
   await cdp('Page.navigate', { url: `${base}?device=p1stock` });
   await until("document.readyState === 'complete' && !document.querySelector('#header-connect').hidden", 10000, 'stock page again');
@@ -214,11 +226,11 @@ async function p1StockDetection() {
   if (!await js("document.querySelector('#unit-choice').open")) fail.push('the question asked again closed by itself (the cancelled one\'s close event answered it)');
   if (await js("document.querySelector('#ask').open || !document.querySelector('#flow').hidden || Array.isArray(window.__fake.p1RebootRaw)")) fail.push('a cancelled choice still opened the card');
   await js("[...document.querySelectorAll('#unit-choice-options button')].find((b) => /P1 HD VRX/.test(b.textContent)).click()");
-  await until("!document.querySelector('#flow-list').hidden", 3000, 'ground unit card');
-  if (!await js("/P1 HD VRX \\(Standard or Nano\\)/.test(document.querySelector('#flow-title').textContent)")) fail.push('card does not name the ground unit');
-  // the unit's own bundle, never the first one listed (the goggles')
-  const sub = String(await js("document.querySelector('#flow-sub').textContent"));
-  if (!/^fpvOS test-units for the P1 HD VRX \(Standard or Nano\) goes on/.test(sub)) fail.push(`ground unit card takes another bundle: ${sub}`);
+  await until("!document.querySelector('#device').hidden && document.querySelector('#device-title').textContent === 'Install fpvOS'", 3000, 'ground unit card');
+  if (!await js("/P1 HD VRX \\(Standard or Nano\\)/.test(document.querySelector('#from-sub').textContent)")) fail.push('card does not name the ground unit');
+  // the unit's own bundle, alone and picked, never the first one listed (the goggles')
+  const sub = String(await js("[...document.querySelectorAll('#release option')].map((o) => o.value).join('|') + ' ' + document.querySelector('#release').value"));
+  if (sub !== 'test-units/vrx test-units/vrx') fail.push(`ground unit card takes another bundle: ${sub}`);
   await shot('p1-gnd-detection');
   // and the goggles Pro its own
   await cdp('Page.navigate', { url: `${base}?device=p1stock` });
@@ -226,9 +238,9 @@ async function p1StockDetection() {
   await js("document.querySelector('#header-connect').click()");
   await until("document.querySelector('#unit-choice').open", 3000, 'which stock P1 (Pro)');
   await js("[...document.querySelectorAll('#unit-choice-options button')].find((b) => /VR04 HD Pro/.test(b.textContent)).click()");
-  await until("!document.querySelector('#flow-list').hidden", 3000, 'goggles Pro card');
-  const pro = String(await js("document.querySelector('#flow-sub').textContent"));
-  if (!/^fpvOS test-units for the VR04 HD Pro FPV Goggles goes on/.test(pro)) fail.push(`goggles Pro card takes another bundle: ${pro}`);
+  await until("!document.querySelector('#device').hidden && document.querySelector('#device-title').textContent === 'Install fpvOS'", 3000, 'goggles Pro card');
+  const pro = String(await js("[...document.querySelectorAll('#release option')].map((o) => o.value).join('|') + ' ' + document.querySelector('#release').value"));
+  if (!/^(test-units\/[a-z0-9-]+) \1$/.test(pro) || /vrx$/.test(pro)) fail.push(`goggles Pro card takes another bundle: ${pro}`);
   return fail;
 }
 
@@ -456,24 +468,38 @@ async function testBuilds() {
   return fail;
 }
 
-// A device with a bundle per unit (the P1 ground units): the release is listed
-// once per unit, none is chosen for the user, and the button names the unit.
+// A device with a bundle per unit (the P1 ground units, which look the same
+// over USB): the Flasher asks which unit it is, then lists that unit's images
+// alone and picks its newest; closed unanswered, every unit's, none picked.
 async function unitChoice() {
-  console.log('--- firmware choice: a bundle per unit, chosen by the user');
+  console.log('--- firmware choice: a bundle per unit, the unit asked');
   const fail = [];
+  const listed = () => js("[...document.querySelectorAll('#release option')].map(o => `${o.value}=${o.textContent}`).join('|')");
   await connectedPage('?device=p1gnd');
-  const options = await js("[...document.querySelectorAll('#release option')].map(o => `${o.value}=${o.textContent}`).join('|')");
-  const want = ['=Choose the firmware for your unit', 'test-units/goggles=fpvOS test-units · VR04 HD FPV Goggles · latest',
-    'test-units/goggles-pro=fpvOS test-units · VR04 HD Pro FPV Goggles · latest', 'test-units/vrx=fpvOS test-units · P1 HD VRX (Standard or Nano) · latest'];
-  if (!options.startsWith(want.join('|'))) fail.push(`per-unit release list: ${options}`);
-  const idle = await js("({ pick: document.querySelector('#release').value, off: document.querySelector('#flash').disabled, hint: document.querySelector('#hint').textContent })");
-  if (idle.pick !== '' || !idle.off || !/for your unit/.test(idle.hint)) fail.push(`a unit's bundle was chosen for the user: ${JSON.stringify(idle)}`);
+  await until("document.querySelector('#unit-choice').open", 5000, 'which ground unit');
+  const asked = await js("[...document.querySelectorAll('#unit-choice-options button')].map((b) => b.textContent).join('|')");
+  if (asked !== 'VR04 HD FPV Goggles|VR04 HD Pro FPV Goggles|P1 HD VRX (Standard or Nano)') fail.push(`units asked: ${asked}`);
   await shot('unit-choice');
-  await js("document.querySelector('#release-button').click()");
-  await js("document.querySelector('#release-list li[data-value=\"test-units/vrx\"]').click()");
-  const picked = await js("({ pick: document.querySelector('#release').value, text: document.querySelector('#flash').textContent, off: document.querySelector('#flash').disabled })");
-  if (picked.pick !== 'test-units/vrx' || picked.text !== 'Install fpvOS test-units · P1 HD VRX (Standard or Nano)' || picked.off) fail.push(`unit pick: ${JSON.stringify(picked)}`);
+  await js("[...document.querySelectorAll('#unit-choice-options button')].find((b) => /P1 HD VRX/.test(b.textContent)).click()");
+  await until("!document.querySelector('#unit-choice').open && document.querySelector('#release').value === 'test-units/vrx'", 3000, 'the VRX\'s image picked');
+  // the releases (the test-firmware/ builds this harness serves are listed for any unit)
+  const options = String(await listed()).split('|').filter((o) => !o.startsWith('test:')).join('|');
+  if (options !== 'test-units/vrx=fpvOS test-units · P1 HD VRX (Standard or Nano) · latest') fail.push(`another unit's image listed: ${options}`);
+  const picked = await js("({ text: document.querySelector('#flash').textContent, off: document.querySelector('#flash').disabled })");
+  if (picked.text !== 'Install fpvOS test-units · P1 HD VRX (Standard or Nano)' || picked.off) fail.push(`unit pick: ${JSON.stringify(picked)}`);
+  // the button shows the release's name whole, its tags under it
+  const name = await js("(() => { const n = document.querySelector('#release-button .name'); return { w: n.getBoundingClientRect().width, cut: n.scrollWidth > n.clientWidth + 1, text: n.textContent }; })()");
+  if (name.w < 100 || name.cut) fail.push(`release name squeezed in the button: ${JSON.stringify(name)}`);
   await shot('unit-chosen');
+  // asked once per connection: closed unanswered, every unit's image, none picked
+  await connectedPage('?device=p1gnd&again');
+  await until("document.querySelector('#unit-choice').open", 5000, 'which ground unit, again');
+  await js("document.querySelector('#unit-choice').close('cancel')");
+  await until("!document.querySelector('#unit-choice').open", 2000, 'closed');
+  await new Promise((r) => setTimeout(r, 300));
+  const all = await listed();
+  if (!all.startsWith('=Choose the firmware for your unit|test-units/goggles=') || !all.includes('test-units/vrx=')) fail.push(`closed unanswered: ${all}`);
+  if (await js("document.querySelector('#unit-choice').open")) fail.push('asked again in the same connection');
   return fail;
 }
 
@@ -494,7 +520,7 @@ async function p1OnFpvos() {
   if (!await js("/needs to be installed from its stock firmware/.test(document.querySelector('#checks').textContent) && document.querySelector('#flash').disabled")) fail.push(`old P1 check: ${await js("document.querySelector('#checks').textContent")}`);
   await shot('p1-old-stock-link');
   await js("document.querySelector('#checks a.check-action').click()");
-  await until("document.body.dataset.view === 'configure' && !document.querySelector('#unit-settings').hidden && !document.querySelector('#stock-return').hidden", 5000, 'the stock link opens Configuration, Unit');
+  await until("document.body.dataset.view === 'flasher' && !document.querySelector('#stock-return').hidden && !document.querySelector('#stock-return').closest('[hidden]')", 5000, 'the stock link shows the Flasher\'s stock row');
   const hash = 'ab'.repeat(32);
   await connectedPage(`?device=p1&p1Version=2026.10.beta4-23-g1234567&p1Temp=53&installed=${hash}`);
   info = await js(rows);
@@ -559,7 +585,7 @@ async function deviceModes() {
   if (String(await js('window.__fake.rebootPayloads')) !== 'bridge,normal') fail.push(`mode requests: ${await js('window.__fake.rebootPayloads')}`);
   // found in update mode: one button out, no confirmation
   await connectedPage(`${q}&airMode=clean`);
-  if (!await js("!document.querySelector('#update-mode').hidden && document.querySelector('#stock-moved').hidden && document.querySelector('#unit-settings').hidden && !!document.querySelector('#config-restart')")) fail.push('update mode notice');
+  if (!await js("!document.querySelector('#update-mode').hidden && document.querySelector('#stock-return').hidden && document.querySelector('#unit-settings').hidden && !!document.querySelector('#config-restart')")) fail.push('update mode notice');
   await shot('device-mode-update');
   await js("document.querySelector('#mode-restart').click()");
   await until("document.querySelector('#start-note').textContent.includes('restarting normally')", 5000, 'restart');
@@ -573,7 +599,7 @@ async function deviceModes() {
   if (!await js("/refused bridge mode/.test(document.querySelector('#device-mode-note').textContent) && !document.querySelector('#device').hidden")) fail.push('refusal');
   // stock's updater has no modes
   await connectedPage();
-  if (!await js("document.querySelector('#stock-moved').hidden && document.querySelector('#update-mode').hidden && document.querySelector('#unit-settings').hidden")) fail.push('device modes shown for stock');
+  if (!await js("document.querySelector('#stock-return').hidden && document.querySelector('#update-mode').hidden && document.querySelector('#unit-settings').hidden")) fail.push('device modes shown for stock');
   return fail;
 }
 
@@ -584,10 +610,10 @@ async function vrxProTools() {
   const fail = [];
   await connectedPage('?device=vrxpro');
   const s = await js(`({ name: document.querySelector('#header-unit-name').firstChild.textContent, firmware: !document.querySelector('#firmware').hidden,
-    note: !document.querySelector('#installs-elsewhere').hidden, moved: !document.querySelector('#stock-moved').hidden,
+    note: !document.querySelector('#installs-elsewhere').hidden, stockRow: !document.querySelector('#stock-return').hidden,
     clock: !document.querySelector('#clock').hidden, modes: !document.querySelector('#device-mode').hidden,
     stock: document.querySelector('#stock-return-note').textContent, switch: !document.querySelector('#stock-switch').hidden })`);
-  if (s.name !== 'Caddx Ascent VRX Pro' || s.firmware || !s.note || !s.moved || !s.clock || !s.modes || s.switch
+  if (s.name !== 'Caddx Ascent VRX Pro' || s.firmware || !s.note || !s.stockRow || !s.clock || !s.modes || s.switch
     || !/SD card/.test(s.stock)) fail.push(`VRX Pro: ${JSON.stringify(s)}`);
   await shot('vrx-pro-tools');
   await js("document.querySelector('#sync-time').click()");
@@ -603,9 +629,8 @@ async function syncTime() {
   const fail = [];
   await connectedPage('?device=fpvos');
   await js("location.hash = '#configure'");
-  // a goggle opens on its HUD layout tab; the clock is under Unit
-  if (await js("document.querySelector('#tab-hud').getAttribute('aria-selected') !== 'true' || document.querySelector('#unit-settings').hidden === false")) fail.push('goggle: not on the HUD layout tab');
-  await js("document.querySelector('#tab-unit').click()");
+  // a goggle opens on its Unit tab (the clock there), the first; the HUD layout is the second
+  if (await js("document.querySelector('#tab-unit').getAttribute('aria-selected') !== 'true' || document.querySelector('#unit-settings').hidden || !document.querySelector('#hud-layout').hidden || document.querySelector('#tab-unit').nextElementSibling !== document.querySelector('#tab-hud')")) fail.push('goggle: not on the Unit tab, first');
   if (await js("document.querySelector('#clock').hidden || document.querySelector('#unit-settings').hidden || !document.querySelector('#hud-layout').hidden")) fail.push('no Sync time on an fpvOS goggle');
   const before = Date.now();
   await js("document.querySelector('#sync-time').click()");
@@ -634,7 +659,7 @@ async function configuration() {
   if (await js("[...document.querySelectorAll('main > [data-view]')].filter((v) => !v.hidden).map((v) => v.id).join()") !== 'home') fail.push('home: other views shown');
   if (await js("document.querySelector('.experimental').checkVisibility()")) fail.push('home: the Experimental note shows');
   // the unit and Disconnect in the top bar, nowhere else
-  const top = await js("({ name: document.querySelector('#header-unit-name').firstChild.textContent, firmware: document.querySelector('#header-unit-firmware').textContent, button: document.querySelector('#header-connect').textContent, strip: !!document.querySelector('#home-connect, #home-disconnect') })");
+  const top = await js("({ name: document.querySelector('#header-unit-name').firstChild.textContent, firmware: document.querySelector('#header-unit-firmware').textContent, button: document.querySelector('#header-connect .label').textContent, strip: !!document.querySelector('#home-connect, #home-disconnect') })");
   if (top.name !== 'Caddx Ascent VRX' || !/^Runs fpvOS/.test(top.firmware) || top.button !== 'Disconnect' || top.strip) fail.push(`home: top bar ${JSON.stringify(top)}`);
   await shot('companion-home');
   const cards = () => js("['go-configure', 'go-flasher', 'go-gallery'].filter((id) => document.getElementById(id).checkVisibility()).join()");
@@ -651,7 +676,7 @@ async function configuration() {
   await js("location.hash = '#configure'");
   await until("document.body.dataset.view === 'configure'", 3000, 'Configuration, connected');
   // nothing to say above the settings: no empty top panel
-  await until("document.querySelector('#config-start').hidden && !document.querySelector('#hud-layout').hidden", 5000, 'Configuration: no empty top panel');
+  await until("document.querySelector('#config-start').hidden && !document.querySelector('#unit-settings').hidden", 5000, 'Configuration: no empty top panel');
   await js("document.querySelector('#header-connect').click()");
   await until("document.body.dataset.view === 'home' && location.hash === '#home'", 3000, 'Disconnect closes Configuration');
   await js("location.hash = '#configure'");
@@ -670,10 +695,11 @@ async function configuration() {
   await until("document.readyState === 'complete' && document.body.dataset.view === 'home' && document.querySelector('#header-unit-firmware').textContent.startsWith('Runs ')", 10000, 'home, connected once more');
   // the supported devices, from the home page, also with a unit connected
   await js("document.querySelector('.home-links a[href=\"#supported\"]').click()");
-  await until("document.body.dataset.view === 'flasher' && !document.querySelector('#start').hidden && document.querySelector('#header-connect').textContent === 'Disconnect'", 3000, 'supported devices');
+  await until("document.body.dataset.view === 'flasher' && !document.querySelector('#start').hidden && document.querySelector('#header-connect .label').textContent === 'Disconnect'", 3000, 'supported devices');
   if (!await js("document.querySelector('.experimental').checkVisibility()")) fail.push('Flasher: no Experimental note');
   await js("location.hash = '#home'");
   await js("location.hash = '#configure'");
+  await toHud();
   await until("document.body.dataset.view === 'configure' && !document.querySelector('#hud-editor').hidden", 8000, 'HUD layout read');
   if (await js("document.querySelector('#hud-canopy_right_big').value") !== 'speed') fail.push('HUD: not the goggle\'s layout');
   await js(`for (const [k, v] of [['canopy_right_big', 'altitude'], ['canopy_left_bar2', 'none']]) {
@@ -684,10 +710,12 @@ async function configuration() {
   await until("/^Saved/.test(document.querySelector('#hud-note').textContent)", 8000, 'HUD saved');
   if (String(await js('window.__fake.configSets')) !== 'format: 1\ncanopy_left_bar2: none\ncanopy_right_big: altitude\n') fail.push('HUD: wrong SET_CONFIG');
   await cdp('Page.navigate', { url: `${base}?device=fpvos&configRefuse=no%20room#configure` });
+  await toHud();
   await until("!document.querySelector('#hud-editor').hidden", 10000, 'HUD layout read (refusal)');
   await js("const e = document.getElementById('hud-canopy_left_big'); e.value = 'speed'; e.dispatchEvent(new Event('change')); document.querySelector('#hud-save').click()");
   await until("document.querySelector('#hud-note').textContent === 'Not saved: no room'", 8000, 'HUD refusal shown');
   await cdp('Page.navigate', { url: `${base}?device=fpvos&noConfig#configure` });
+  await toHud();
   await until("/too old/.test(document.querySelector('#hud-note').textContent)", 10000, 'older fpvOS');
   await cdp('Page.navigate', { url: `${base}?device=vrx#configure` });
   await until("/does not run fpvOS/.test(document.querySelector('#config-why').textContent)", 10000, 'stock unit: no settings');
@@ -1027,14 +1055,14 @@ async function unifiedRecording() {
   return fail;
 }
 
-// The way back to stock, in Configuration's Unit tab (the Flasher points there): the Lite's bank switch on fpvOS from
+// The way back to stock, the Flasher card's last row: the Lite's bank switch on fpvOS from
 // 2026.11.beta1 (refused when an fpvOS update wrote over the stock bank, with
 // Caddx's update as the way instead), the reflash note on older fpvOS, the
 // restoration note on the standard VRX, nothing on stock.
 async function stockReturn() {
   console.log('--- Back to stock: the Lite bank switch, its refusal, older fpvOS, the VRX');
   const fail = [];
-  const card = () => js(`({ shown: !document.querySelector('#stock-moved').hidden && !document.querySelector('#stock-return').hidden,
+  const card = () => js(`({ shown: document.body.dataset.view === 'flasher' && !document.querySelector('#stock-return').hidden && !document.querySelector('#stock-return').closest('[hidden]'),
     note: document.querySelector('#stock-return-note').textContent, button: !document.querySelector('#stock-switch').hidden,
     modes: !document.querySelector('#device-mode').hidden })`);
   await connectedPage('?airFpvos=2026.10.beta4-113-g304b4c7');
@@ -1042,8 +1070,6 @@ async function stockReturn() {
   if (!c.shown || c.button || !/^Not available: flash a stock image instead$/.test(c.note)) fail.push(`older fpvOS stock card: ${JSON.stringify(c)}`);
   const q = '?airFpvos=2026.11.beta1%2Bg304b4c79';
   await connectedPage(q);
-  await js("document.querySelector('#stock-moved a').click()");
-  await until("document.body.dataset.view === 'configure' && !document.querySelector('#unit-settings').hidden", 5000, 'stock in Configuration, Unit');
   c = await card();
   if (!c.shown || !c.button || !c.modes || !/^Kept on the other bank/.test(c.note)) fail.push(`Lite stock card: ${JSON.stringify(c)}`);
   await shot('stock-return-lite');
@@ -1061,8 +1087,6 @@ async function stockReturn() {
   // offers Caddx's update; closed, the note says it in red and the switch goes
   const refused = async () => {
     await connectedPage(`${q}&airOtherBank=fpvos`);
-    await js("document.querySelector('#stock-moved a').click()");
-    await until("document.body.dataset.view === 'configure' && !document.querySelector('#unit-settings').hidden", 5000, 'stock in Configuration, Unit');
     await press();
     await until("document.querySelector('#ask').open && document.querySelector('#ask-title').textContent === 'No stock firmware on the other bank'", 5000, 'stock refusal dialog');
     if (!await js("/the other bank holds fpvOS/.test(document.querySelector('#ask-text').textContent) && /Caddx's Ascent air unit update/.test(document.querySelector('#ask-text').textContent) && document.querySelector('#ask-ok').textContent === 'Flash stock firmware'")) fail.push(`stock refusal dialog: ${await js("document.querySelector('#ask-text').textContent")}`);
@@ -1072,7 +1096,7 @@ async function stockReturn() {
   await js("document.querySelector('#ask').close('cancel')");
   await until("!document.querySelector('#ask').open", 3000, 'refusal dialog closed');
   if (!await js("(() => { const n = document.querySelector('#stock-return-note'); const red = getComputedStyle(n).color; n.removeAttribute('data-error'); const plain = getComputedStyle(n).color; n.setAttribute('data-error', ''); return red !== plain; })()")) fail.push('stock refusal note not shown as an error');
-  if (!await js("document.querySelector('#stock-return-note').hasAttribute('data-error') && /No stock firmware on the other bank/.test(document.querySelector('#stock-return-note').textContent) && /Caddx's Ascent air unit update/.test(document.querySelector('#stock-return-note').textContent) && document.querySelector('#stock-switch').hidden && document.body.dataset.view === 'configure' && !document.querySelector('#unit-settings').hidden")) fail.push(`stock refusal note: ${await js("document.querySelector('#stock-return-note').textContent")}`);
+  if (!await js("document.querySelector('#stock-return-note').hasAttribute('data-error') && /No stock firmware on the other bank/.test(document.querySelector('#stock-return-note').textContent) && /Caddx's Ascent air unit update/.test(document.querySelector('#stock-return-note').textContent) && document.querySelector('#stock-switch').hidden && document.body.dataset.view === 'flasher'")) fail.push(`stock refusal note: ${await js("document.querySelector('#stock-return-note').textContent")}`);
   await shot('stock-return-refused');
   // Flash stock firmware: the Flasher, with the file chooser asked for
   await refused();
@@ -1083,12 +1107,10 @@ async function stockReturn() {
   await connectedPage('?device=fpvos');
   c = await card();
   if (!c.shown || c.button || !c.modes || !/^Not available: flash a stock image instead$/.test(c.note)) fail.push(`VRX stock card: ${JSON.stringify(c)}`);
-  await js("document.querySelector('#stock-moved a').click()");
-  await until("document.body.dataset.view === 'configure' && !document.querySelector('#unit-settings').hidden", 5000, 'stock in Configuration, Unit');
   await shot('stock-return-vrx');
   // stock: nothing
   await connectedPage();
-  if (!await js("document.querySelector('#stock-moved').hidden && document.querySelector('#stock-return').hidden")) fail.push('stock card shown on stock firmware');
+  if (!await js("document.querySelector('#stock-return').hidden")) fail.push('stock card shown on stock firmware');
   return fail;
 }
 

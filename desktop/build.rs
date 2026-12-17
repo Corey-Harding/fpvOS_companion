@@ -2,7 +2,7 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         winusb_helper();
     }
-    println!("cargo:rerun-if-env-changed=FPVOS_AIO_STOCK_PASSWORD");
+    println!("cargo:rerun-if-env-changed=FPVOS_BETAFPV_STOCK_PASSWORDS");
     // The commands the page may call. Each gets an allow-<name> permission,
     // granted to the flasher's own pages only (capabilities/default.json).
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(

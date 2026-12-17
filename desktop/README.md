@@ -7,8 +7,11 @@ everything that decides what to do with a device is the page's, served by
 GitHub Pages and updated with each deploy:
 
 - `desktop-shim.js` (a classic script in `index.html`; nothing in a browser):
-  Web Serial and WebHID on the modules, the device chooser, and
-  `globalThis.fpvosDesktop` with the modules for recipes
+  Web Serial and WebHID on the modules, the device chooser (for a unit coming
+  back mid-install), `fpvosDesktop.devices` (Connect's list, which the page
+  draws itself: no chooser), and `globalThis.fpvosDesktop` with the modules for
+  recipes. On macOS units in their USB loader are listed only once the user asks
+  (the administrator prompt)
 - `recipes/*.js`: how a target is flashed with the modules. A profile carries
   its recipe as its preparation stage (`meta.preparation.recipe`); in the app
   the page shows the recipe's steps (`desktop-recipe.js`), in a browser the
@@ -116,7 +119,7 @@ Everything is in this repository and on crates.io. `.cargo/config.toml` builds
 libssh2 with the ssh-rsa host key stock's dropbear needs (a test checks it).
 Build-time environment:
 
-- `FPVOS_AIO_STOCK_PASSWORD`: BETAFPV's root password for stock P1 firmware, the `betafpv-p1-stock-root` secret; without it the page asks the user for it
+- `FPVOS_BETAFPV_STOCK_PASSWORDS`: BETAFPV's root passwords for stock P1 firmware, comma-separated (stock 1.0.44's is not 2.x's), tried in turn: the `betafpv-p1-stock-root` secret; without it the page asks the user for them
 - `FPVOS_WINUSB_HELPER` (Windows): the libwdi helper, else `windows/out/fpvos-winusb.exe` from `windows/build-winusb-helper.sh` (needs `x86_64-w64-mingw32-gcc`); without one `driver` fails with a message
 
 Bundles (`.app`/`.dmg`, NSIS, AppImage/deb) need the Tauri CLI,

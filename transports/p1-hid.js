@@ -31,15 +31,23 @@ const versions = Object.freeze({ '1.0.44': 'v1', '2.0.5': 'v2', '2.0.6': 'v2', '
 // VR04 goggles, the P1 HD VRX).
 export const P1_STOCK_VERSIONS = Object.freeze(['1.0.44', '2.0.5', '2.0.6', '2.1.2']);
 export const P1_GND_STOCK_VERSIONS = Object.freeze(['1.0.44', '2.0.5', '2.0.6', '2.0.8', '2.1.4']);
-// The bootloader found by probing rather than named: v1 first, v2 only once v1
-// got no reply. A v1 probe on a v2 loader is known to be harmless (a 2.1.2 P1
-// took four and stayed up, 2026-11-23); a v2 probe on a v1 loader has never
-// been tried, and this order never sends one to a v1 loader that answers.
+// The bootloader found by probing rather than named, each candidate only once
+// the last got no reply. P1_AUTO (the air unit): v1 first, then v2. A v1 probe
+// on a 2.1.2 v2 loader was harmless (a P1 took four and stayed up, 2026-11-23),
+// and this order never sends a v2 probe to a v1 loader that answers.
+// P1_AUTO_V2_FIRST (the ground units): v2 first, then v1. A P1 HD VRX on
+// ground stock 2.1.4 never answered once it had the v1 probes (twice, cold
+// power-cycled; it stayed on USB, silent), and answered the v2 probe sent
+// first at once (2026-12-16); on 2.0.4 the v1 probes had been harmless. Ground
+// units are on 2.x; a v2 probe on a v1 loader (one still on 1.0.44) has never
+// been tried.
 export const P1_AUTO = 'auto';
-const AUTO_ORDER = Object.freeze(['v1', 'v2']);
+export const P1_AUTO_V2_FIRST = 'auto-v2-first';
+const AUTO_ORDERS = Object.freeze({ [P1_AUTO]: Object.freeze(['v1', 'v2']), [P1_AUTO_V2_FIRST]: Object.freeze(['v2', 'v1']) });
 const FAMILY = Object.freeze({ v1: 'stock 1.0.44', v2: 'stock 2.x' });
 export function p1Bootloader(stockVersion) {
-  if (stockVersion === P1_AUTO) return { id: P1_AUTO, layout: layouts[AUTO_ORDER[0]], candidates: AUTO_ORDER };
+  const order = Object.hasOwn(AUTO_ORDERS, stockVersion) ? AUTO_ORDERS[stockVersion] : null;
+  if (order) return { id: stockVersion, layout: layouts[order[0]], candidates: order };
   if (!Object.hasOwn(versions, stockVersion)) throw new Error('Select a supported stock P1 firmware version.');
   const id = versions[stockVersion]; return { id, layout: layouts[id], candidates: [id] };
 }
@@ -271,7 +279,7 @@ export class P1HidRecovery {
     }
     // A fixed, one-byte RAM-only probe is necessary before Linux HID can deliver
     // replies. It changes a protocol constant, never an instruction or NAND.
-    // Each candidate is probed in turn (v1 before v2, see P1_AUTO), the next
+    // Each candidate is probed in turn (in P1_AUTO's or P1_AUTO_V2_FIRST's order), the next
     // only once the last got no reply; fingerprints gate all later writes.
     // First, read-only: a loader adapted by an earlier try answers already.
     let found = null;

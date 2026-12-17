@@ -1,0 +1,33 @@
+{
+  "format": 1,
+  "version": "bootstrap-v1",
+  "board": "p1-air",
+  "board_id": 1345409867,
+  "source": "https://github.com/gehee/fpvOS",
+  "source_commit": "ea444dd7c38c62347c1cea017de8943dc0655437",
+  "stock": {
+    "product": "P1_SKY",
+    "versions": [
+      "1.0.44.rel",
+      "2.0.5.rel",
+      "2.0.6.rel",
+      "2.1.2.rel"
+    ],
+    "start_clean_system_sha256": {
+      "1.0.44.rel": "dc802e48d52086fdfb8c7681d1133d4ad790fc2d107b8259f478bb035dd3b132",
+      "2.0.5.rel": "dc802e48d52086fdfb8c7681d1133d4ad790fc2d107b8259f478bb035dd3b132",
+      "2.0.6.rel": "dc802e48d52086fdfb8c7681d1133d4ad790fc2d107b8259f478bb035dd3b132",
+      "2.1.2.rel": "dc802e48d52086fdfb8c7681d1133d4ad790fc2d107b8259f478bb035dd3b132"
+    }
+  },
+  "files": {
+    "fpvos-update-p1-air": {
+      "size": 1492488,
+      "sha256": "3f2b2354ae1e5863da9852df06e1190910cdaef460028fc6249a1e43085dc48f"
+    },
+    "bootstrap.sh": {
+      "size": 402,
+      "sha256": "9c805fbbc0cede73a4954143131ced286e143c49ef2dccc662668cecde07e7dc"
+    }
+  }
+}

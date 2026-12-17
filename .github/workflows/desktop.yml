@@ -23,9 +23,9 @@ name: desktop
 # release). A tag with a hyphen after the version (`desktop-v0.2.0-preview`) is
 # a prerelease. The tag must be desktop/Cargo.toml's version.
 #
-# FPVOS_AIO_STOCK_PASSWORD (optional secret): BETAFPV's root password for stock
-# P1 firmware, built into the app (policy::secret). Without it the page asks
-# the user for it. It is never in this repository or on the site.
+# FPVOS_BETAFPV_STOCK_PASSWORDS (optional secret): BETAFPV's root passwords for
+# stock P1 firmware, comma-separated (1.0.44's is not 2.x's), tried in turn,
+# built into the app (policy::secret). Without it the page asks the user. It is never in this repository or on the site.
 
 on:
   push:
@@ -63,7 +63,7 @@ jobs:
         working-directory: desktop
         run: cargo tauri build --bundles app -- --locked
         env:
-          FPVOS_AIO_STOCK_PASSWORD: ${{ secrets.FPVOS_AIO_STOCK_PASSWORD }}
+          FPVOS_BETAFPV_STOCK_PASSWORDS: ${{ secrets.FPVOS_BETAFPV_STOCK_PASSWORDS }}
       - name: Ad-hoc sign and zip
         run: |
           set -eux
@@ -118,7 +118,7 @@ jobs:
         working-directory: desktop
         run: cargo tauri build --bundles nsis -- --locked
         env:
-          FPVOS_AIO_STOCK_PASSWORD: ${{ secrets.FPVOS_AIO_STOCK_PASSWORD }}
+          FPVOS_BETAFPV_STOCK_PASSWORDS: ${{ secrets.FPVOS_BETAFPV_STOCK_PASSWORDS }}
       - name: Stage
         shell: bash
         run: |
@@ -163,7 +163,7 @@ jobs:
         working-directory: desktop
         run: cargo tauri build --bundles appimage,deb -- --locked
         env:
-          FPVOS_AIO_STOCK_PASSWORD: ${{ secrets.FPVOS_AIO_STOCK_PASSWORD }}
+          FPVOS_BETAFPV_STOCK_PASSWORDS: ${{ secrets.FPVOS_BETAFPV_STOCK_PASSWORDS }}
       - name: Name the files
         run: |
           set -eux

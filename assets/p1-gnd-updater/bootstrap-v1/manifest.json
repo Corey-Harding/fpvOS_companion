@@ -1,0 +1,27 @@
+{
+  "format": 1,
+  "version": "bootstrap-v1",
+  "board": "p1-gnd",
+  "board_id": 1345406788,
+  "source": "https://github.com/gehee/fpvOS",
+  "source_commit": "4611b3b3df070646275f1f60f26385e6d7eece81",
+  "stock": {
+    "product": "P1_GND_COMMON",
+    "versions": [
+      "2.1.4.rel"
+    ],
+    "start_clean_system_sha256": {
+      "2.1.4.rel": "dc802e48d52086fdfb8c7681d1133d4ad790fc2d107b8259f478bb035dd3b132"
+    }
+  },
+  "files": {
+    "fpvos-update-p1-gnd": {
+      "size": 1496584,
+      "sha256": "a4220a7cc9458caf445fd370d5443715af009752d97a135c6659d9c8134ed411"
+    },
+    "bootstrap.sh": {
+      "size": 402,
+      "sha256": "9c805fbbc0cede73a4954143131ced286e143c49ef2dccc662668cecde07e7dc"
+    }
+  }
+}

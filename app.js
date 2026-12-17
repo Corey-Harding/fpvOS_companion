@@ -21,6 +21,7 @@ import { SIDES, SPOTS, FIELDS, DEFAULTS, spotKey, choicesFor, readHudConfig, wri
 import { vrxStockRestore, unitStockRoot, VRX_STOCK_ROOTS } from './stages/vrx-stock-restore.js';
 import { browserPrepareSupport, recoveryAppDownload, recoveryAppUrl } from './prepare-support.js';
 import { desktopApp, recipeFor, stepsOf, runRecipe } from './desktop-recipe.js';
+import { SshRefused } from './stages/p1-ssh-bootstrap.js';
 import { chosenGist, parseGistRef, readGist, refText, remember, rememberedGist, testWarning, verifyDownload } from './gist-catalog.js';
 
 const isOurs = (port) => !!profileForUsb(port.getInfo());
@@ -62,7 +63,7 @@ const state = {
   hud: null,         // the HUD layout editor: { session, loading, saving, device, draft, error, said, built }
   toFlasher: false,
   configTab: null,   // Configuration's open tab ('hud' or 'unit'); null: the first the unit has
-  stockError: null,   // the unit refused the switch to stock, or it failed: said on its row, in Configuration
+  stockError: null,   // the unit refused the switch to stock, or it failed: said on its row, in the Flasher
   stockGone: false,   // it said its other bank holds no stock: no switch, flash stock instead
   modeError: null,   // the unit refused a device mode switch: said on its row, in Configuration  // Connect from Configuration: a stock unit's install goes to the Flasher
 };
@@ -171,15 +172,21 @@ async function autoConnect(port) {
 
 // ------------------------------------------------------------------ unit --
 
-async function connect() {
-  let port;
-  // In the desktop app the list also shows the units a recipe reaches with no
-  // serial port (the P1 AIO in its USB loader).
-  const desktopUsb = PROFILES.flatMap((p) => (recipeFor(p)?.usb ?? []).map((u) => ({ ...u, profile: p.meta.id })));
-  try {
-    port = await navigator.serial.requestPort({ filters: CONNECT_FILTERS, ...(desktopUsb.length ? { desktopUsb } : {}) });
-  } catch {
-    return;   // chooser closed
+// In the desktop app Connect's list also shows the units a recipe reaches with
+// no serial port (the P1 AIO in its USB loader).
+const desktopUsb = () => PROFILES.flatMap((p) => (recipeFor(p)?.usb ?? []).map((u) => ({ ...u, profile: p.meta.id })));
+
+// picked: a device from the desktop app's list (fpvosDesktop.devices.take),
+// as the chooser would give it; none: the chooser
+async function connect(picked = null) {
+  let port = picked;
+  if (!port) {
+    const usb = desktopUsb();
+    try {
+      port = await navigator.serial.requestPort({ filters: CONNECT_FILTERS, ...(usb.length ? { desktopUsb: usb } : {}) });
+    } catch {
+      return;   // chooser closed
+    }
   }
   if (port?.desktopUsb) {
     // A unit in its USB bootloader: every P1-family unit's has the same USB
@@ -242,6 +249,7 @@ async function openPort(port) {
     try {
       await link.open();
     } catch (e) {
+      lastOpenError = e.message;
       setUnitStatus('error', 'Could not open the port. Close any other tab of this page, and any program that '
         + "may use it (the vendor's PC tool, a configurator, a serial terminal), then press Connect again.");
       log(`open: ${e.message}`, 'error');
@@ -286,7 +294,7 @@ async function openPort(port) {
     setUnitStatus('error', 'The port opened but the device does not answer. Wait for it to finish booting, then reconnect. '
       + 'If other USB devices are plugged in (a flight controller, an ESP32 board), unplug them and plug the unit straight into the computer.');
     await link.close();
-    state.link = state.session = state.info = state.profile = state.stranded = null;
+    state.link = state.session = state.info = state.profile = state.stranded = null; state.unitId = undefined;
   }
   state.connecting = false;
   // a downloaded image belongs to the unit it was fetched for; a chosen file is
@@ -307,7 +315,7 @@ function watchLink(link) {
 }
 
 function disconnected() {
-  state.link = state.session = state.info = state.profile = state.stranded = null;
+  state.link = state.session = state.info = state.profile = state.stranded = null; state.unitId = undefined;
   state.modeError = state.stockError = null;
   state.stockGone = false;
   state.unlockOverride = null;
@@ -513,7 +521,7 @@ async function stockThroughLoader() {
     log(`fpvOS's USB loader request: ${e.message}`, asked ? 'info' : 'warn');
   }
   await disconnect();
-  // the loader's steps are the Flasher's (asked from Configuration's Unit tab)
+  // the loader's steps are the Flasher's (asked from its stock row)
   if (view() !== 'flasher') location.hash = '#flasher';
   await showRecipeUi({ profile, unit: null, ui: profile.meta.preparation.ui });
   await recipeStep(step, { askedLoader: asked });
@@ -558,6 +566,9 @@ async function beginPreparation(port, choice) {
 // desktop app nothing asks for a device: each comes back under a known USB id
 // (desktopAuto). In a browser a device chooser needs a click, so the row
 // that needs one shows a button.
+// The desktop app's first step for a unit whose stock takes the installer over
+// SSH (preparation.ssh): done, the bootloader steps are not needed.
+const SSH_STEP = Object.freeze({ id: 'ssh', label: 'Send the fpvOS installer over USB' });
 const FLOW = Object.freeze([
   { id: 'restart', label: 'Restart into the bootloader' },
   { id: 'load', label: 'Load the recovery' },
@@ -570,10 +581,21 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // inLoader: the unit is already in its bootloader (picked as such on
 // Connect, in the app): no stock port, and the restart step is skipped.
+// The SSH install, where the app and the unit's stock can do it: the app's
+// net and ssh modules, a stock port (not a unit already in its bootloader).
+function sshFor(choice, port, inLoader) {
+  const ssh = choice.profile.meta.preparation?.ssh, app = desktopApp();
+  return ssh && app && port && !inLoader && !app.needs(ssh.modules).length ? ssh : null;
+}
+
 function showFlow(choice, port, { inLoader = false } = {}) {
   state.prepChoice = choice;
+  // the card's firmware choice starts over at this unit's latest release
+  if (state.pick !== 'file') state.pick = '';
+  state.flashed = null;
   state.recipe = null; state.recoveryApp = null;
-  state.flow = { choice, port, inLoader, status: 'ready', result: null, steps: FLOW.map((s) => ({ ...s, state: 'todo', detail: '', frac: null, pick: null })) };
+  const steps = [...(sshFor(choice, port, inLoader) ? [SSH_STEP] : []), ...FLOW];
+  state.flow = { choice, port, inLoader, status: 'ready', result: null, steps: steps.map((s) => ({ ...s, state: 'todo', detail: '', frac: null, pick: null })) };
   log(inLoader ? `${choice.ui.name} in its bootloader: its install is ready to start` : `${choice.ui.name} on stock: its install is ready to start`);
   render();
   window.scrollTo({ top: 0 });
@@ -591,7 +613,6 @@ function setStep(id, patch) {
 // there is one per unit (a P1 ground unit), or the file chosen on the card.
 // A bundle per unit is taken only for the unit Connect was told it is: a
 // wrong unit's tree leaves it with no picture, so none is guessed.
-const flowRelease = (choice) => releasesFor(choice.profile).find((e) => (e.unit ? e.unit === choice.unit : true)) ?? null;
 
 // A device for `id`'s step: in the app, the one that appears (no chooser); in
 // a browser, the one picked once the row's button is clicked.
@@ -622,12 +643,16 @@ async function runFlow() {
   if (!f || f.status === 'running' || state.busy || state.connecting) return;
   const { profile, unit, ui } = f.choice;
   const prep = profile.meta.preparation;
-  const entry = flowRelease(f.choice), own = $('flow-file').files?.[0] ?? null;
-  if (!entry && !own) { $('flow-file-row').hidden = false; f.result = { ok: false, text: 'Choose the unit\'s fpvOS file (.fwu) first.' }; renderFlow(); return; }
+  // what the unit card (before the install) has chosen: a release of this unit's, or a file
+  const own = state.pick === 'file' ? state.localFile : null, entry = own ? null : pickedRelease();
+  if (!entry && !own) return;
+  f.entry = entry;
   if (!own && entry.test && !await askTest(entry, ui.name)) return;
   f.status = 'running'; f.result = null;
-  for (const s of f.steps) Object.assign(s, { state: 'todo', detail: '', frac: null, pick: null });
-  let at = 'restart';
+  for (const s of f.steps) Object.assign(s, { state: 'todo', detail: '', frac: null, pick: null, hidden: false, label: [SSH_STEP, ...FLOW].find((x) => x.id === s.id).label });
+  let at = f.steps[0].id;
+  const ssh = sshFor(f.choice, f.port, f.inLoader);
+  const password = $('flow-password').value;
   const begin = (id, detail = '') => { at = id; setStep(id, { state: 'active', detail }); log(`${ui.name}: ${flowStep(id).label}`, 'debug'); };
   const done = (id, detail = '') => setStep(id, { state: 'done', detail, frac: null, pick: null });
   const releaseLock = await holdUnitLock();
@@ -635,7 +660,19 @@ async function runFlow() {
   preparationAbort = new AbortController();
   const signal = preparationAbort.signal;
   render();
+  let staged = false;
   try {
+    if (ssh) staged = await sshInstaller(ssh, { ui, password, signal, begin, done });
+  } catch (e) {
+    state.preparing = false; preparationAbort = null; releaseLock?.(); render();
+    return flowFailed(at, e);
+  }
+  if (staged) {
+    // the installer comes up as the recovery does: the bootloader steps are not needed
+    setStep('restart', { state: 'done', label: 'Restart into the fpvOS installer', detail: 'Stock\'s clean mode starts it' });
+    setStep('load', { state: 'done', hidden: true });
+    state.preparing = false; preparationAbort = null; releaseLock?.(); render();
+  } else try {
     begin('restart', 'Fetching and checking the recovery…');
     // the recovery's files first: a page updated since it was opened finds
     // them gone while the unit is still on stock
@@ -694,18 +731,60 @@ async function runFlow() {
   } finally { render(); }
 }
 
+// The installer over stock's USB network (preparation.ssh): true once the
+// unit was told to restart into it; false when it is not possible here or
+// stock refused it (nothing written): the bootloader steps then.
+async function sshInstaller(ssh, { ui, password, signal, begin, done }) {
+  const app = desktopApp();
+  begin('ssh', 'Checking the fpvOS installer…');
+  const instead = (why) => {
+    done('ssh', `Not used: ${why}. The bootloader steps instead.`);
+    log(`${ui.name}: no install over USB network: ${why}`, 'warn');
+    return false;
+  };
+  // what was typed (several passwords: comma-separated), then the app's own
+  const auth = [...(password.trim() ? [{ password }] : []), ...(app.secrets.includes(ssh.secret) ? [{ secret: ssh.secret }] : [])];
+  if (!auth.length) return instead('no stock root password in this app');
+  let assets;
+  try { assets = await ssh.loadAssets({ signal }); } catch (e) {
+    if (e.name === 'AbortError') throw e;
+    return instead(e.message);
+  }
+  // on macOS the app's USB network needs its administrator prompt first
+  if (app.usb?.ready) { setStep('ssh', { detail: 'Asking for USB access…' }); await app.usb.ready(); }
+  try {
+    await ssh.stage({ app, auth, assets, signal, status: (text) => { setStep('ssh', { detail: text, frac: null }); log(text, 'debug'); },
+      progress: (frac) => setStep('ssh', { frac }),
+      onStock: ({ product, version, hardware, address }) => log(`${ui.name}: stock firmware ${[product, version].filter(Boolean).join(' ') || '(version unknown)'}`
+        + `${hardware ? ` (hardware ${hardware})` : ''}, read from the unit at ${address}`) });
+  } catch (e) {
+    if (e instanceof SshRefused) return instead(e.message);
+    throw e;
+  }
+  done('ssh', 'Sent; stock restarts into it');
+  log(`${ui.name}: fpvOS installer ${assets.manifest.source_commit.slice(0, 7)} staged over USB network; restarting into stock's clean mode`);
+  return true;
+}
+
 // The recovery's serial port: in the app, the one that appears; in a browser,
 // a port this page was allowed before opens by itself (autoConnect), else the
 // row asks for it.
+// The last port that would not open, and why: the install card says when
+// another program has the recovery's port (a browser's page of this site,
+// which reconnects a port it was allowed before by itself).
+let lastOpenError = '';
+
 async function connectRecovery(profile, ui) {
   const until = Date.now() + 120000;
+  lastOpenError = '';
   const filters = profile.meta.usb;
   let asked = false;
   while (!(state.session && state.info)) {
     if (Date.now() > until) throw new Error('The recovery did not come up on USB within two minutes.');
     if (!state.link && !state.connecting) {
       if (desktopApp()) {
-        try { const port = await navigator.serial.requestPort({ filters, desktopAuto: 3000 }); if (isOurs(port)) openPort(port); } catch { /* not yet */ }
+        try { const port = await navigator.serial.requestPort({ filters, desktopAuto: 3000 }); if (isOurs(port)) await openPort(port); } catch { /* not yet */ }
+        if (/busy/i.test(lastOpenError)) setStep('connect', { detail: 'The unit is up, but another program has its port open: close any fpvOS Companion page in your browser (or its other window). The app keeps trying.' });
       } else if (!asked && Date.now() > until - 110000) {
         asked = true;
         flowDevice('connect', async () => { const port = await navigator.serial.requestPort({ filters }); openPort(port); return port; },
@@ -723,7 +802,7 @@ function flowFailed(id, e) {
   const text = e.name === 'AbortError' ? 'Cancelled.' : pageWasUpdated(e) ? STALE : e.message;
   setStep(id, { state: 'failed', detail: text, frac: null, pick: null });
   f.status = 'failed';
-  const where = ['restart', 'connect'].includes(id) ? 'Nothing was written to the unit.'
+  const where = ['ssh', 'restart', 'connect'].includes(id) ? 'Nothing was written to the unit\'s flash.'
     : id === 'load' ? 'Nothing was written to the unit: the recovery runs in RAM only.'
     : 'Stock is still on its own bank.';
   // the unit was told to install: it may still be writing, so no power cut yet
@@ -734,6 +813,14 @@ function flowFailed(id, e) {
 }
 
 // Leave the flow: the device list again (or, once installed, the unit's own panel).
+// The stock unit unplugged before its install started: the card goes, back
+// to the devices (once started, the install's own steps say what happened).
+function stockUnplugged() {
+  if (!stockReady()) return;
+  log(`${state.flow.choice.ui.name}: unplugged`);
+  leaveFlow();
+}
+
 function leaveFlow() {
   if (state.busy || state.preparing || state.connecting || state.flow?.status === 'running') return;
   state.flow = null; state.recipe = null; state.recoveryApp = null; state.prepChoice = null;
@@ -1040,15 +1127,45 @@ function initGist() {
   list.onclick = (e) => { const li = e.target.closest('li'); if (li) chooseCatalog(li.dataset.value); };
 }
 
+// A device with a bundle per unit whose units look the same to the page (the
+// P1 ground units' updater reports P1_GND on all three): which one is
+// connected is asked once per connection, in the Flasher, as for a stock
+// unit; its images alone are listed after. Closed unanswered: all of them
+// (the installed unit takes only its own bundle, so a wrong one is refused).
+function askUnit(releases) {
+  if (state.unitId !== undefined || view() !== 'flasher' || !state.link || state.connecting || state.busy
+    || inFlow() || document.querySelector('dialog[open]') || !releases.some((e) => e.unit)) return;
+  const units = [...new Map(releases.filter((e) => e.unit).map((e) => [e.unit, e.unitName ?? e.unit])).entries()];
+  state.unitId = units.length === 1 ? units[0][0] : null;
+  if (units.length < 2) return;
+  queueMicrotask(async () => {
+    const i = await chooseOne('Which unit is this?',
+      'These units look the same over USB. Choose the one that is connected: only its firmware is listed.',
+      units.map(([, name]) => name));
+    if (!state.link) return;
+    state.unitId = units[i]?.[0] ?? null;
+    if (state.pick && !releasesFor(state.profile).some((e) => e.key === state.pick) && !pickedIsFile()) state.pick = '';
+    render();
+  });
+}
+
 // The published images for a device, newest first: [{ release, key, ...image }],
 // one per release, or one per unit of it where the device has a bundle per
 // unit (key: what the firmware choice holds, the release or release/unit).
 const releasesFor = (profile) => ((profile && state.catalog) || []).flatMap((r) => {
   const images = r.images.filter((i) => i.devices?.includes(profile.meta.id));
-  return (images.some((i) => i.unit) ? images.filter((i) => i.unit) : images.slice(0, 1))
+  // a bundle per unit: only the connected unit's, once it is known (askUnit),
+  // or the unit a stock install was started for
+  const unit = profile === state.profile ? state.unitId
+    : profile === state.flow?.choice.profile ? state.flow.choice.unit : null;
+  return (images.some((i) => i.unit) ? images.filter((i) => i.unit && (!unit || i.unit === unit)) : images.slice(0, 1))
     .map((image) => ({ ...image, release: r.release, key: image.unit ? `${r.release}/${image.unit}` : r.release }));
 });
-const pickedRelease = () => releasesFor(state.profile).find((e) => e.key === state.pick) ?? null;
+// The unit card's unit: the connected one, or before a stock install starts,
+// the one it is for (stockReady: the card shows that install's firmware choice)
+const stockReady = () => state.flow?.status === 'ready' && !state.link;
+const cardProfile = () => (stockReady() ? state.flow.choice.profile : state.profile);
+const pickedRelease = () => releasesFor(cardProfile()).find((e) => e.key === state.pick) ?? null;
 // a file of your own or a test build: flashed as it is, with all its checks shown
 const pickedIsFile = () => state.pick === 'file' || state.pick.startsWith('test:');
 const pickedFile = () => state.pick === 'file' ? state.localFile
@@ -1577,8 +1694,8 @@ function renderHud(show) {
 // What the Configuration page says of the connected unit when it has nothing
 // to set there, and the page itself: Connect, the unit, then its settings.
 function renderConfig({ deviceMode, onFpvos, goggle, about, updaterOnly, name }) {
-  // the unit's own settings: its clock, device mode and way back to stock (their rows, drawn by render)
-  const settings = !!state.link && !state.connecting && (!$('clock').hidden || !$('device-mode').hidden || !$('stock-return').hidden);
+  // the unit's own settings: its clock and device mode (their rows, drawn by render)
+  const settings = !!state.link && !state.connecting && (!$('clock').hidden || !$('device-mode').hidden);
   const linked = !!state.link;
   $('config-connect-box').hidden = linked;
   $('config-unit').hidden = !linked;
@@ -1589,7 +1706,7 @@ function renderConfig({ deviceMode, onFpvos, goggle, about, updaterOnly, name })
     : deviceMode === 'update' ? 'It is in update mode, where its radio and app are off and it has no settings to change.'
     : deviceMode === 'bridge' ? ''
     : !onFpvos ? 'It does not run fpvOS: install it with the Flasher first.'
-    : !goggle && !settings ? 'This unit has nothing to set from here yet: the HUD layout is on fpvOS goggles and receivers.'
+    : !goggle && !settings ? 'This unit has nothing to set from here yet: the HUD layout is on fpvOS goggles and receivers. Its way back to stock is in the Flasher.'
     : '';
   $('config-why').hidden = !why;
   $('config-why').replaceChildren(why);
@@ -1604,8 +1721,8 @@ function renderConfig({ deviceMode, onFpvos, goggle, about, updaterOnly, name })
     const a = document.createElement('a'); a.href = '#flasher'; a.textContent = 'Open the Flasher';
     $('config-why').append(' ', a);
   }
-  // a tab per group the unit has: the HUD layout first, then the unit's own
-  const groups = [linked && !!goggle && !why && !state.busy && 'hud', settings && 'unit'].filter(Boolean);
+  // a tab per group the unit has: the unit's own first, then the HUD layout
+  const groups = [settings && 'unit', linked && !!goggle && !why && !state.busy && 'hud'].filter(Boolean);
   const tab = groups.includes(state.configTab) ? state.configTab : groups[0];
   $('config-tabs').hidden = groups.length < 2;
   for (const b of $('config-tabs').querySelectorAll('[role="tab"]')) {
@@ -1618,10 +1735,143 @@ function renderConfig({ deviceMode, onFpvos, goggle, about, updaterOnly, name })
 }
 
 // Connect from Configuration or the home page: a stock unit's install is the Flasher's
-async function connectHere() {
+async function connectHere(picked = null) {
   state.toFlasher = true;
-  try { await connect(); } finally { state.toFlasher = false; }
+  try { await connect(picked); } finally { state.toFlasher = false; }
   render();
+}
+
+// ---------------------------------------------------------- device list --
+// The desktop app has no chooser for Connect: the units on USB are in a
+// select beside Connect, on every view and nowhere else, polled every second
+// while nothing is connected; Connect opens the one chosen. One unit alone
+// connects by itself, once per time it is plugged in: one on fpvOS anywhere,
+// one on stock in the Flasher (its card only says it is ready).
+// Chrome keeps its own chooser (fpvosDesktop.devices is the app's).
+const deviceApi = () => globalThis.fpvosDesktop?.devices ?? null;
+const devices = { rows: [], chosen: null, polling: false, tried: new Set(), looking: false };
+const LOOK_FOR_LOADERS = '__usb';
+
+// What a row says: the unit (or what it may be) and where it stands.
+function deviceRow(item) {
+  const info = { usbVendorId: item.usbVendorId, usbProductId: item.usbProductId };
+  if (item.kind === 'usb') {
+    return { name: 'A unit in its USB bootloader', state: '', auto: false };
+  }
+  const profile = profileForUsb(info);
+  if (profile) {
+    const same = PROFILES.filter((p) => p.meta.usb.some((u) => u.usbVendorId === info.usbVendorId && u.usbProductId === info.usbProductId));
+    const name = item.productName || (same.length === 1 ? profile.meta.name : 'fpvOS unit');
+    return { name, state: '', auto: true };
+  }
+  const stock = preparationsForUsb(info);
+  if (stock.length === 1) return { name: `${stock[0].ui.name} Stock`, state: '', auto: view() === 'flasher' };
+  // every stock P1 has the same port: named by the brand they share ("BETAFPV Stock"); Connect asks which unit
+  const brands = new Set(stock.map((c) => c.ui.name.split(' ')[0]));
+  return { name: brands.size === 1 ? `${[...brands][0]} Stock` : 'A unit on stock firmware', state: '', auto: false };
+}
+
+function deviceListShown() {
+  return !!deviceApi() && !state.link && !state.busy && !inFlow();
+}
+
+async function pollDevices() {
+  const api = deviceApi();
+  if (!api || devices.polling) return;
+  // before its install starts, a unit in its bootloader has no port to say it
+  // was unplugged (stockUnplugged): it is looked for in the list instead
+  if (stockReady() && state.flow.inLoader) {
+    devices.polling = true;
+    let rows = null;
+    try { rows = await api.list({ filters: CONNECT_FILTERS, desktopUsb: desktopUsb() }); } catch { /* asked again in a second */ } finally { devices.polling = false; }
+    if (rows && stockReady() && !rows.some((r) => r.kind === 'usb')) stockUnplugged();
+    return;
+  }
+  if (!deviceListShown()) { if (devices.rows.length) { devices.rows = []; renderDevices(); } return; }
+  devices.polling = true;
+  try {
+    devices.rows = await api.list({ filters: CONNECT_FILTERS, desktopUsb: desktopUsb() });
+  } catch { devices.rows = []; } finally { devices.polling = false; }
+  // a unit unplugged may connect by itself again when it is back
+  for (const id of devices.tried) if (!devices.rows.some((r) => r.id === id)) devices.tried.delete(id);
+  renderDevices();
+  autoConnectOne();
+}
+
+function autoConnectOne() {
+  if (devices.rows.length !== 1 || !deviceListShown() || state.connecting || state.recoveryApp
+    || document.visibilityState !== 'visible' || document.querySelector('dialog[open]')) return;
+  const [item] = devices.rows;
+  if (devices.tried.has(item.id) || !deviceRow(item).auto) return;
+  devices.tried.add(item.id);
+  log(`connecting the one unit on USB (${item.label})`, 'debug');
+  connectDevice(item);
+}
+
+async function connectDevice(item) {
+  const api = deviceApi();
+  devices.tried.add(item.id);   // disconnected by hand, it stays so
+  let picked;
+  try { picked = api.take(item); } catch (e) { log(e.message, 'warn'); pollDevices(); return; }
+  if (view() === 'flasher') await connect(picked); else await connectHere(picked);
+}
+
+// macOS: units in their USB bootloader are listed once the app may use USB
+// (its administrator prompt), asked for by a button rather than at start.
+async function lookForLoaders() {
+  devices.looking = true; renderDevices();
+  try { await globalThis.fpvosDesktop.usb.ready(); } catch (e) { log(`USB access: ${e.message}`, 'warn'); }
+  devices.looking = false;
+  await pollDevices();
+}
+
+// Connect, in the desktop app: the unit chosen in the select
+function connectChosen() {
+  const item = devices.rows.find((r) => r.id === devices.chosen) ?? (devices.rows.length === 1 ? devices.rows[0] : null);
+  if (item) connectDevice(item);
+}
+
+// The select beside Connect: the units on USB while none is connected, the
+// connected one after; Connect's state follows it (renderConnect).
+function renderDevices() {
+  const api = deviceApi();
+  const select = $('device-select');
+  select.hidden = !api;
+  if (!api) return;
+  const option = (value, text, disabled = false) => { const o = el('option', text); o.value = value; o.disabled = disabled; return o; };
+  let options;
+  if (state.link || state.busy || inFlow()) {
+    // a stock install: the unit it is for, as the user named it
+    options = [option('', state.link ? (devices.connectedName ?? 'Connected') : state.flow?.choice.ui.name ?? 'Busy…')];
+    devices.chosen = null;
+  } else {
+    if (!devices.rows.some((r) => r.id === devices.chosen)) devices.chosen = devices.rows[0]?.id ?? null;
+    options = devices.rows.map((item) => {
+      const r = deviceRow(item);
+      return option(item.id, [r.name, r.state].filter(Boolean).join(' · '));
+    });
+    if (!options.length) options.push(option('', state.connecting ? 'Connecting…' : 'No unit on USB: plug one in', true));
+    if (!api.usbListed && desktopUsb().length) {
+      options.push(option(LOOK_FOR_LOADERS, devices.looking ? 'Asking for USB access…' : 'Look for a unit in its USB bootloader…', devices.looking));
+    }
+  }
+  const value = devices.chosen ?? '';
+  const same = select.options.length === options.length
+    && options.every((o, i) => select.options[i].value === o.value && select.options[i].text === o.text && select.options[i].disabled === o.disabled);
+  if (!same) select.replaceChildren(...options);
+  select.value = value;
+  if (select.selectedIndex < 0) select.selectedIndex = 0;
+  select.toggleAttribute('data-empty', !devices.rows.length && !state.link);
+  select.disabled = !!state.link || !!state.busy || !!state.connecting || inFlow() || devices.looking;
+  select.title = select.options[select.selectedIndex]?.text ?? '';
+  renderConnect();
+}
+
+function chooseDevice() {
+  const v = $('device-select').value;
+  if (v === LOOK_FOR_LOADERS) { lookForLoaders(); return; }
+  devices.chosen = v || null;
+  renderDevices();
 }
 
 // ------------------------------------------------------------------ views --
@@ -1655,13 +1905,25 @@ function renderView() {
   const connected = !!state.link;
   // none during a stock unit's install: its flow opens and closes the ports itself
   $('header-connect').hidden = !('serial' in navigator) || inFlow();
-  const action = connected ? 'Disconnect' : state.connecting ? 'Connecting…' : 'Connect';
-  $('header-connect').querySelector('.label').textContent = action;
-  $('header-connect').title = action;
-  $('header-connect').toggleAttribute('data-connected', connected);
-  $('header-connect').disabled = !!state.busy || !!state.connecting;
+  renderConnect();
   $('header-unit').hidden = !connected;   // its words: render()
   if (v === 'home') renderHome();
+}
+
+// Connect / Disconnect, an icon: a lime button with the plug apart, or an
+// outlined one with the plug in, lit, that turns red on hover (Disconnect);
+// it pulses while connecting. Its words are for screen readers and the
+// tooltip. In the desktop app Connect needs a unit in the select.
+function renderConnect() {
+  const b = $('header-connect');
+  const connected = !!state.link;
+  const label = connected ? 'Disconnect' : state.connecting ? 'Connecting…' : 'Connect';
+  b.querySelector('.label').textContent = label;
+  b.title = connected ? 'Connected · click to disconnect' : label;
+  b.toggleAttribute('data-connecting', !connected && !!state.connecting);
+  b.toggleAttribute('data-connected', connected);
+  const none = !connected && !!deviceApi() && !devices.rows.length;
+  b.disabled = !!state.busy || !!state.connecting || none;
 }
 
 // The unit's processor temperature, beside its name wherever the page shows
@@ -1731,7 +1993,7 @@ function renderHome() {
 // "stock" request selects that bank and restarts. fpvOS stays on its own
 // bank, but only an install from this page starts it again. Units without a
 // stock copy are told how to get stock back.
-const CADDX_AIR_UPDATE = 'download Caddx\'s Ascent air unit update and install it here with Choose a local file: '
+const CADDX_AIR_UPDATE = 'download Caddx\'s Ascent air unit update and install it here with Choose a file: '
   + 'it replaces fpvOS.';
 // One line under Stock firmware; the rest (STOCK_RETURN_MORE) in the switch's
 // confirmation, or behind How where there is no switch.
@@ -1852,6 +2114,7 @@ function chooseOne(title, text, options) {
 let lookedAtStart = false;
 
 function render() {
+  renderDevices();
   // Configuration and the Gallery are the connected unit's: never open without
   // one, and closed by Disconnect (home instead), once the start's auto-connect is done
   if (['configure', 'gallery'].includes(view()) && lookedAtStart && !state.link && !state.connecting) {
@@ -1870,8 +2133,13 @@ function render() {
   const info = state.info;
   // the install card stays up while it works with the connected recovery
   const browsing = location.hash === '#supported';
-  $('start').hidden = !!state.link && !inFlow() && !browsing;
-  $('device').hidden = !state.link;
+  // a stock unit, before its install starts: the unit card, with the install's
+  // firmware choice; its checklist once Install is pressed
+  const ready = stockReady();
+  $('start').hidden = !!state.link && !inFlow() && !browsing || ready;
+  $('device').hidden = !state.link && !ready;
+  $('card-exit').hidden = !ready;
+  if (ready) $('unit-status').hidden = true;
   $('developer').hidden = !developerPage();
   if (state.link) state.notice = null;
   $('start-note').hidden = !state.notice;
@@ -1882,15 +2150,14 @@ function render() {
   const deviceMode = state.session && state.profile?.transport.protocol.deviceMode ? deviceModeOf(state.info) : null;
   // the switch, in Configuration, on firmware that keeps bridge mode, and
   // always for a unit already in it (then the only way back);
-  // installed fpvOS (normal mode): the way back to stock, also in Configuration;
+  // installed fpvOS (normal mode): the way back to stock, in the Flasher;
   // a unit whose fpvOS service has no device modes (the VRX) is always fpvOS
   const onFpvos = deviceMode === 'normal' || !!state.session && !!info && !!state.profile
     && !state.profile.transport.protocol.deviceMode && state.profile.meta.describe(info).fpvos;
   const stockReturn = onFpvos ? stockReturnOf(state.profile, info) : null;
   const clock = onFpvos && info?.name === 'fpvOS updater' && syncsClock(state.profile);
-  // the way back to stock, the clock and device mode are Configuration's (its Unit
-  // tab): the Flasher says where stock went
-  $('stock-moved').hidden = !stockReturn;
+  // the way back to stock is the Flasher's (the card's last row); the clock and
+  // device mode are Configuration's (its Unit tab)
   $('bridge-note').hidden = deviceMode !== 'bridge';
   for (const to of ['normal', 'bridge']) {
     $(`mode-${to}`).setAttribute('aria-checked', String(deviceMode === to));
@@ -1920,6 +2187,9 @@ function render() {
     : info ? 'Unsupported device' : 'Connecting…');
   // the unit's name and what it runs: in the top bar, on every view, and nowhere else
   withTemp($('header-unit-name'), deviceName);
+  // the desktop app names it in the select beside Connect: here only its temperature
+  devices.connectedName = info ? deviceName : null;
+  if (deviceApi()) $('header-unit-name').firstChild?.remove();
   // fpvOS's updater in RAM (a stock unit's recovery, or the updater an install
   // restarts into) reports the fpvOS version it was built from: it is not the
   // unit's firmware, and stays only until the next restart
@@ -1931,14 +2201,16 @@ function render() {
   renderConfig({ deviceMode, onFpvos, goggle: clock && deviceMode !== 'bridge', about, updaterOnly, name: deviceName });
 
   // what to flash: the newest release for this unit unless something else was chosen
-  const releases = releasesFor(state.profile);
-  // a bundle per unit is never chosen for the user: the page cannot tell the units apart
-  if (!state.pick && releases.length && !releases[0].unit) state.pick = releases[0].key;
+  const releases = releasesFor(cardProfile());
+  askUnit(releases);
+  // a bundle per unit is chosen for the user only once the user said which unit
+  // it is (askUnit, or the unit a stock install is for)
+  if (!state.pick && releases.length && (!releases[0].unit || state.unitId || ready)) state.pick = releases[0].key;
   if (!state.pick && state.localFile) state.pick = 'file';
   const options = [...releases.map((e) => [e.key,
     `fpvOS ${e.release}${e.unitName ? ` · ${e.unitName}` : ''}${e.test ? ' · test image' : e.release === releases[0].release ? ' · latest' : ''}`]),
     // a test build's folder (one per build) is a line under its name in the list
-    ...state.tests.map((t) => [`test:${t.path}`, `${t.path.split('/').pop()} · test`,
+    ...(ready ? [] : state.tests).map((t) => [`test:${t.path}`, `${t.path.split('/').pop()} · test`,
       t.path.includes('/') ? t.path.slice(0, t.path.lastIndexOf('/')) : '']),
     ...(state.localFile ? [['file', `Local file: ${state.localFile.name}`]] : [])];
   // only test builds: none is fetched before it is chosen
@@ -1958,7 +2230,7 @@ function render() {
   $('release').disabled = state.busy || state.connecting || options.length < 2;
   renderPicker();
   $('choose-file').disabled = state.busy;
-  renderCard({ about, updaterOnly, releases, deviceMode });
+  renderCard({ about, updaterOnly, releases, deviceMode, ready });
   // the catalog box: by the landing's heading, or beside the unit's name once one is connected
   const catalogHost = $('start').hidden ? $('device-head') : $('landing-head');
   if ($('catalog-choice').parentNode !== catalogHost) catalogHost.append($('catalog-choice'));
@@ -1980,7 +2252,7 @@ function render() {
     : !state.image?.md5 || state.image.parsed.profileId !== state.profile.meta.id ? 'Choose a valid matching image to compare with the connected firmware. You can also select unlock manually.'
     : 'Automatically off for equal/newer images. You can enable it manually; signed firmware validation remains enabled.';
   $('stage-unlock').hidden = !plan.unlockSelected;
-  $('profile-hint').textContent = state.profile ? `Detected: ${state.profile.meta.name}.`
+  $('profile-hint').textContent = cardProfile() ? `Detected: ${cardProfile().meta.name}.`
     : 'Connect a device to select its image from an archive.';
   // Device details: only what the unit really reports and the top bar does not
   // say (its name, firmware and temperature are there). fpvOS's own updater
@@ -2030,26 +2302,28 @@ function render() {
   $('checks').replaceChildren(...shown.map((c) => {
     const li = el('li', c.text);
     li.dataset.level = c.level;
-    // a check whose way out is the unit's way back to stock: Configuration, on its Unit tab
+    // a check whose way out is the unit's way back to stock: the card's stock row
     if (c.action === 'stock') {
-      const a = el('a', 'Return to stock →');
-      a.href = '#configure'; a.className = 'check-action';
-      a.onclick = () => { state.configTab = 'unit'; };
+      const a = el('a', 'Return to stock ↓');
+      a.href = '#flasher'; a.className = 'check-action';
+      a.onclick = (e) => { e.preventDefault(); $('stock-return').scrollIntoView({ behavior: 'smooth', block: 'center' }); };
       li.append(' ', a);
     }
     return li;
   }));
-  $('checks').hidden = !shown.length;
+  $('checks').hidden = !shown.length || ready;
 
   // the main button
   const entry = pickedRelease();
   const installed = !!state.flashed?.ok && current;
   const errors = cs.some((c) => c.level === 'error');
   $('flash').hidden = installed;
-  $('flash').disabled = state.busy || state.connecting || !state.session
+  $('flash').disabled = ready ? state.busy || state.connecting || !(entry || state.pick === 'file' && state.localFile)
+    : state.busy || state.connecting || !state.session
     || (pickedIsFile() ? !current || !canFlash() : !entry);
   $('flash').textContent = state.downloading ? 'Downloading…'
     : state.operation ? (fromCatalog ? 'Installing…' : 'Flashing…')
+    : ready && pickedIsFile() ? 'Install fpvOS from this file'
     : pickedIsFile() ? (plan.unlockSelected ? 'Unlock and flash' : 'Flash this file')
     : entry ? `Install ${entry.test ? 'the test image' : 'fpvOS'} ${entry.release}${entry.unitName ? ` · ${entry.unitName}` : ''}` : 'Install';
   $('cancel').hidden = !state.operation || !['unlock', 'clean', 'upload'].includes(currentStage);
@@ -2062,7 +2336,13 @@ function render() {
     $('result').dataset.ok = state.flashed.ok;
     $('result').textContent = state.flashed.text;
   }
-  $('hint').textContent = !state.link ? 'Connect a device first.'
+  const flow = state.flow;
+  $('hint').textContent = ready ? [!state.pick ? (state.catalog === undefined ? 'Looking for fpvOS releases…'
+      : 'This page has no fpvOS release for this unit yet: choose a file.') : '', flow.choice.ui.confirm ?? '',
+    // (in a browser: how the install asks for the unit; the app finds it by itself)
+    desktopApp() ? '' : 'When the unit comes back as a new USB device, your browser asks you to select it: its step shows a button.']
+      .filter(Boolean).join(' ')
+    : !state.link ? 'Connect a device first.'
     : state.stranded ? 'An earlier attempt left it in update mode, where it cannot be checked. Unplug it and its power, '
       + 'wait a few seconds, plug it back in, then press Connect again: it starts normally, and the install can start over.'
     : state.busy || state.connecting ? ''
@@ -2070,8 +2350,8 @@ function render() {
     : !state.pick ? (state.catalog === undefined ? 'Looking for fpvOS releases…'
       : releases.length ? 'Choose the firmware for your unit. The wrong one leaves it with no picture.'
       : state.tests.length ? 'Choose a test build, or a local file.'
-      : state.testDir ? 'No fpvOS release for this device, and no test build in test-firmware/. Choose a local file.'
-      : 'This page has no fpvOS release for this device yet. Choose a local file.')
+      : state.testDir ? 'No fpvOS release for this device, and no test build in test-firmware/. Choose a file.'
+      : 'This page has no fpvOS release for this device yet. Choose a file.')
     : pickedIsFile() ? (!current ? 'Choose a firmware image.' : img.loading ? 'Unpacking the firmware.'
       : errors ? 'Fix the problems above first.' : '')
     : errors ? 'This release cannot be installed on this device.'
@@ -2081,24 +2361,32 @@ function render() {
 // The unit's card: its kind's glyph and what the card does for it (the title),
 // what it runs (from) and what it installs (to: the firmware choice), and
 // the chosen release's notes.
-const capital = (s) => s.charAt(0).toUpperCase() + s.slice(1);
-function renderCard({ about, updaterOnly, releases, deviceMode }) {
-  const meta = state.profile?.meta;
-  const kind = !meta ? '' : !meta.ground ? 'air' : /goggle/i.test(about?.model ?? '') ? 'goggles' : 'receiver';
+// (fpvOS keeps its lowercase f: it is a name)
+const capital = (s) => (/^fpvOS\b/.test(s) ? s : s.charAt(0).toUpperCase() + s.slice(1));
+function renderCard({ about, updaterOnly, releases, deviceMode, ready }) {
+  const meta = cardProfile()?.meta;
+  // a stock install's unit: named by the user's choice, not by what it reports
+  const unitName = ready ? state.flow.choice.ui.name : about?.model ?? '';
+  const kind = !meta ? '' : !meta.ground ? 'air' : /goggle/i.test(unitName) ? 'goggles' : 'receiver';
   $('device-glyph').dataset.kind = kind;
   $('device-glyph').style.display = kind ? '' : 'none';
   const latest = releases[0]?.release;
-  $('device-title').textContent = state.stranded ? 'Left in update mode'
+  $('device-title').textContent = ready ? 'Install fpvOS'
+    : state.stranded ? 'Left in update mode'
     : deviceMode === 'bridge' ? 'In bridge mode'
     : meta?.installs === false ? 'fpvOS from an SD card'
     : !about ? (state.connecting ? 'Connecting…' : 'Unsupported device')
     : !about.fpvos || updaterOnly ? 'Install fpvOS'
     : latest && fpvosNewer(latest, state.info.sdk) ? 'Update fpvOS' : 'Reinstall fpvOS';
   // from: what it runs; to: the chosen firmware, its size
-  $('from-name').textContent = !about ? '—' : updaterOnly ? 'The fpvOS updater' : capital(about.firmware);
-  $('from-sub').textContent = updaterOnly ? 'running temporarily, until it restarts' : '';
+  $('from-name').textContent = ready ? (state.flow.inLoader ? 'Its USB bootloader' : 'Stock firmware')
+    : !about ? '—' : updaterOnly ? 'The fpvOS updater' : capital(about.firmware);
+  $('from-sub').textContent = ready ? unitName : updaterOnly ? 'running temporarily, until it restarts' : '';
   const entry = pickedRelease(), file = pickedFile();
-  $('to-sub').textContent = entry?.size ? formatBytes(entry.size) : file ? formatBytes(file.size) : '';
+  // a file: the fpvOS it installs once unpacked, and its size
+  const unpacked = file && state.image?.file === file ? state.image : null;
+  $('to-sub').textContent = entry?.size ? formatBytes(entry.size)
+    : file ? [unpacked?.loading ? 'Unpacking…' : unpacked?.parsed?.versionText ? `${/^fpvos/.test(unpacked.parsed.profileId ?? '') ? 'fpvOS ' : ''}${unpacked.parsed.versionText}` : '', formatBytes(file.size)].filter(Boolean).join(' · ') : '';
   // the release's notes: a published release's, never a test image's
   $('release-notes').hidden = !entry || !!entry.test;
   if (entry && !entry.test) $('release-notes').href = `https://github.com/gehee/fpvOS/releases/tag/${encodeURIComponent(entry.release)}`;
@@ -2174,12 +2462,13 @@ const inFlow = () => state.flow != null || state.recipe != null || state.recover
 function renderFlow() {
   const on = inFlow();
   $('flow').hidden = !on;
-  for (const node of [$('start'), document.body]) if (on) node.dataset.flow = ''; else delete node.dataset.flow;
+  // (before a stock install starts the unit card shows it: not hidden by the flow)
+  for (const node of [$('start'), document.body]) if (on && !stockReady()) node.dataset.flow = ''; else delete node.dataset.flow;
   if (!on) return;
   // the flow's panel has no summary to open it by: it is open
   for (const id of ['recipe', 'recovery-app']) $(id).open = true;
   const f = state.flow, ui = (f?.choice ?? state.prepChoice)?.ui ?? getProfile('fpvos-p1-air').meta.preparation.ui;
-  const entry = f ? flowRelease(f.choice) : null;
+  const entry = f?.entry ?? null;
   $('flow-title').textContent = `Install fpvOS on your ${ui.name}`;
   $('flow-sub').textContent = !f ? ''
     : f.status === 'ready' ? `${entry ? `fpvOS ${entry.release}${entry.unitName ? ` for the ${entry.unitName}` : ''}` : 'fpvOS'} goes on the bank stock is not on: stock stays installed, and still starts if anything fails. Keep the unit on external power until the end.`
@@ -2187,9 +2476,12 @@ function renderFlow() {
     : '';
   $('flow-exit').disabled = state.busy || state.preparing || state.connecting || f?.status === 'running';
   for (const id of ['flow-list', 'flow-actions', 'flow-note', 'flow-links']) $(id).hidden = !f;
-  $('flow-file-row').hidden = !f || f.status !== 'ready' || !!entry;
+  // the SSH install's password, where this app has none built in (a development build)
+  const ssh = f && sshFor(f.choice, f.port, f.inLoader);
+  $('flow-password-row').hidden = !ssh || f.status !== 'ready' || desktopApp().secrets.includes(ssh.secret);
+  if (ssh) $('flow-password-label').textContent = `${ssh.passwordLabel}, for the install over USB (about a minute; several: separate them with commas; empty: the bootloader, about 6 minutes):`;
   if (!f) { $('flow-result').hidden = true; return; }
-  $('flow-list').replaceChildren(...f.steps.map((step) => {
+  $('flow-list').replaceChildren(...f.steps.filter((step) => !step.hidden).map((step) => {
     const li = el('li');
     li.dataset.state = step.state;
     if (step.state === 'active') li.setAttribute('aria-current', 'step');
@@ -2247,7 +2539,15 @@ function init() {
   if (!('serial' in navigator)) { lookedAtStart = true; render(); return; }
 
   // the Flasher connects as its Connect does; elsewhere a stock unit's install goes to the Flasher
-  $('header-connect').onclick = () => (state.link ? disconnect() : view() === 'flasher' ? connect() : connectHere());
+  // in the desktop app Connect opens the unit chosen beside it, not a chooser
+  $('header-connect').onclick = () => (state.link ? disconnect()
+    : deviceApi() ? connectChosen()
+    : view() === 'flasher' ? connect() : connectHere());
+  if (deviceApi()) {
+    $('start-lead').textContent = 'Plug your device into this computer with a USB cable, choose it at the top right, then press Connect.';
+    $('device-select').onchange = chooseDevice;
+    setInterval(pollDevices, 1000);
+  }
   $('config-tabs').onclick = (e) => { const b = e.target.closest('[role="tab"]'); if (b) { state.configTab = b.dataset.tab; render(); } };
   $('config-tabs').onkeydown = (e) => {
     if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
@@ -2267,19 +2567,18 @@ function init() {
   };
   $('hud-preview').onclick = (e) => { const spot = e.target.closest('[data-spot]'); if (spot) $(`hud-${spot.dataset.spot}`)?.focus(); };
   $('flow-exit').onclick = leaveFlow;
+  $('card-exit').onclick = leaveFlow;
   $('flow-go').onclick = flowAction;
   $('flow-log').onclick = () => navigator.clipboard.writeText(logText());
-  $('flow-file').onchange = () => { if (state.flow) state.flow.result = null; renderFlow(); };
   $('netmode').onclick = networkMode;
   for (const to of ['normal', 'bridge']) $(`mode-${to}`).onclick = () => { if (deviceModeOf(state.info) !== to) switchDeviceMode(to); };
   $('mode-restart').onclick = () => switchDeviceMode('normal');
   $('stock-switch').onclick = () => switchToStock();
   $('stock-recipe').onclick = () => stockThroughLoader();
-  // the Flasher's pointer to the way back to stock: Configuration, on its Unit tab
-  $('stock-moved').querySelector('a').onclick = () => { state.configTab = 'unit'; };
   $('sync-time').onclick = syncTime;
   $('reselect').onclick = reselect;
-  $('flash').onclick = go;
+  // before a stock install, the card's button starts it (its checklist then)
+  $('flash').onclick = () => (stockReady() ? flowAction() : go());
   $('release').onchange = () => pick($('release').value);
   $('release-button').onclick = () => ($('release-list').hidden ? openPicker() : closePicker());
   $('release-list').onclick = (e) => { const li = e.target.closest('li'); if (li) choosePicked(li.dataset.value); };
@@ -2341,6 +2640,8 @@ function init() {
 
   // plug in = connect, for a unit this page was allowed before
   navigator.serial.addEventListener('connect', (e) => { if (isOurs(e.target)) autoConnect(e.target); });
+  // unplugged: the stock unit whose install has not started
+  navigator.serial.addEventListener('disconnect', (e) => { if (state.flow?.port && e.target === state.flow.port) stockUnplugged(); });
   document.addEventListener('visibilitychange', () => autoConnect());
   autoConnect().finally(() => { lookedAtStart = true; render(); });
 }

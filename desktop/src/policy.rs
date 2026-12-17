@@ -38,9 +38,10 @@ pub fn driver_allowed(vid: u16, pid: u16) -> bool {
 /// Secrets the page may name but never read: the app puts them in itself.
 pub fn secret(name: &str) -> Option<&'static str> {
     match name {
-        // BETAFPV's root password on stock P1 firmware, built in from the
-        // release environment (FPVOS_AIO_STOCK_PASSWORD), never in a repo.
-        "betafpv-p1-stock-root" => option_env!("FPVOS_AIO_STOCK_PASSWORD").filter(|p| !p.is_empty()),
+        // BETAFPV's root passwords on stock P1 firmware, comma-separated (stock
+        // 1.0.44's is not 2.x's), built in from the release environment
+        // (FPVOS_BETAFPV_STOCK_PASSWORDS), never in a repo.
+        "betafpv-p1-stock-root" => option_env!("FPVOS_BETAFPV_STOCK_PASSWORDS").filter(|p| !p.trim_matches([',', ' ']).is_empty()),
         _ => None,
     }
 }

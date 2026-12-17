@@ -168,6 +168,12 @@ enum Carrier {
     System(std::net::TcpStream),
 }
 
+/// A secret's passwords: comma-separated, blanks around each and empty ones
+/// dropped.
+fn secret_passwords(value: &str) -> Vec<String> {
+    value.split(',').map(str::trim).filter(|p| !p.is_empty()).map(String::from).collect()
+}
+
 /// Run `exec.command` over SSH with `input` as its standard input. Events to
 /// `sink`: {"link"}, {"hostKey"}, {"sent"}, {"line"}, {"quiet"}; the result
 /// is {exitStatus, text}. An error that leaves "nothing was sent" true is
@@ -180,11 +186,13 @@ pub fn exec(exec: Exec, input: Vec<u8>, sink: Sink) -> Result<serde_json::Value,
         (None, Some(_)) => return Err("Not a host this app connects to.".into()),
         _ => return Err("Give either a USB link or a system host.".into()),
     }
-    let password = match (&exec.password, &exec.secret) {
-        (Some(p), _) => p.clone(),
-        (None, Some(name)) => policy::secret(name).ok_or_else(|| format!("This build of the app has no secret \"{name}\"."))?.to_string(),
+    // the page's password as typed; a secret's: comma-separated, each in turn
+    let passwords: Vec<String> = match (&exec.password, &exec.secret) {
+        (Some(p), _) => vec![p.clone()],
+        (None, Some(name)) => secret_passwords(policy::secret(name).ok_or_else(|| format!("This build of the app has no secret \"{name}\"."))?),
         (None, None) => return Err("No password.".into()),
     };
+    let passwords: Vec<&str> = passwords.iter().map(String::as_str).collect();
     let carrier = match (&exec.link, &exec.system) {
         (Some(link), _) => {
             let (tunnel, what) = link.connect()?;
@@ -216,7 +224,7 @@ pub fn exec(exec: Exec, input: Vec<u8>, sink: Sink) -> Result<serde_json::Value,
     match carrier {
         Carrier::Link(tunnel) => {
             let socket = tunnel.stream.try_clone().map_err(|e| format!("local socket: {e}"))?;
-            let result = ssh::run(socket, &exec.user, &password, &exec.command, input, on_event);
+            let result = ssh::run(socket, &exec.user, &passwords, &exec.command, input, on_event);
             // A session that completed is what counts; the unit tearing its
             // link down after it is no failure. One that failed says what the
             // link said.
@@ -226,6 +234,17 @@ pub fn exec(exec: Exec, input: Vec<u8>, sink: Sink) -> Result<serde_json::Value,
                 (Err(e), Ok(())) => Err(e),
             }
         }
-        Carrier::System(stream) => ssh::run(stream, &exec.user, &password, &exec.command, input, on_event).map(done),
+        Carrier::System(stream) => ssh::run(stream, &exec.user, &passwords, &exec.command, input, on_event).map(done),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::secret_passwords;
+    #[test]
+    fn a_secret_is_a_comma_separated_list() {
+        assert_eq!(secret_passwords("one"), ["one"]);
+        assert_eq!(secret_passwords(" one-for-1.0.44 , two-for-2.x,"), ["one-for-1.0.44", "two-for-2.x"]);
+        assert!(secret_passwords(" , ").is_empty());
     }
 }

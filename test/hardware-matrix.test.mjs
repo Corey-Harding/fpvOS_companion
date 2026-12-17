@@ -177,7 +177,7 @@ test('stock preparation: a Sirius port names its board, or every unit it may be'
     assert.equal(typeof prep.enterBootloader, 'function', p.meta.id);
     assert.equal(typeof prep.loadRecovery, 'function', p.meta.id);
     // detected where there is more than one version, else that one
-    if (prep.stockVersion === 'auto') assert.ok(prep.stockVersions.length > 1, `${p.meta.id} detects its stock version`);
+    if (['auto', 'auto-v2-first'].includes(prep.stockVersion)) assert.ok(prep.stockVersions.length > 1, `${p.meta.id} detects its stock version`);
     else assert.ok(prep.stockVersions.includes(prep.stockVersion), `${p.meta.id} default stock version is a supported one`);
   }
   // every choice Connect can offer has its own complete wording, and a name no other has

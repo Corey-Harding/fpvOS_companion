@@ -12,6 +12,8 @@
 //   navigator.hid      WebHID on the `usb` module, for the devices the app
 //                      allows (the stock Artosyn bootloader): reports as
 //                      interrupt transfers, as Linux hidraw passes them
+//   fpvosDesktop.devices  what Connect would offer, as a list the page
+//                      draws itself (no chooser): list() and take()
 //
 // WKWebView and WebKitGTK have no Web Serial or WebHID; WebView2's are
 // replaced too, so every system runs the same path.
@@ -72,14 +74,18 @@
 
   // ----------------------------------------------------------- modules --
   const modules = Object.freeze({ ...(given.modules ?? {}) });
+  // The usb module has answered once: on macOS its first call asks for
+  // administrator access, so nothing lists USB devices by itself before.
+  let usbStarted = false;
+  const started = (r) => { usbStarted = true; return r; };
   const usb = Object.freeze({
     // [{ key, vendorId, productId, productName, serialNumber, interfaces:
     //   [{ number, class, subclass, protocol, endpoints: [{ address, kind,
     //   maxPacketSize }] }] }], the allowed devices present. On macOS the
     //   first call asks for administrator access (the root helper).
-    list: () => call('usb_list'),
+    list: () => call('usb_list').then(started),
     // On macOS: the administrator prompt now, before a recipe's step starts.
-    ready: () => call('usb_ready'),
+    ready: () => call('usb_ready').then(started),
     open: (key) => call('usb_open', { key }),
     claim: (handle, iface) => call('usb_claim', { handle, interface: iface }),
     release: (handle, iface) => call('usb_release', { handle, interface: iface }),
@@ -157,6 +163,8 @@
     needs: (wanted = {}) => Object.entries(wanted).filter(([m, v]) => !((modules[m] ?? 0) >= v)).map(([m, v]) => `${m} ${v}`),
     rawHid: modules.usb >= 1,
     serial: serialModule, usb, driver, net, ssh,
+    // the page's device list (below, with navigator.serial)
+    get devices() { return devices; },
   });
   Object.defineProperty(globalThis, 'fpvosDesktop', { value: app, enumerable: false });
 
@@ -340,6 +348,64 @@
     return polling;
   }
 
+  // What Connect offers: the serial ports matching `filters`, then the USB
+  // devices of `desktopUsb` (units with no serial port: in their USB loader),
+  // those only when `withUsb` (a chooser the user opened) or the usb module
+  // already answered (macOS: its administrator prompt only when asked for).
+  async function serialChoices(filters, desktopUsb, withUsb) {
+    await pollSerial();
+    const list = await invoke('serial_list');
+    const ports = list.filter((i) => i.usbVendorId != null && matches(i, filters)).map((i) => ({
+      id: i.path,
+      label: i.product || i.manufacturer || 'USB serial device',
+      detail: `${i.path.replace(/^\/dev\//, '')}  ${hex4(i.usbVendorId)}:${hex4(i.usbProductId)}`,
+      value: { path: i.path, info: i },
+    }));
+    if (!desktopUsb.length || !(withUsb || usbStarted || app.os !== 'macos')) return ports;
+    const devices = await usb.list().catch(() => []);
+    return [...ports, ...devices.flatMap((d) => desktopUsb.filter((e) => e.vendorId === d.vendorId && e.productId === d.productId).map((e) => ({
+      id: `usb ${d.key} ${e.label}`,
+      label: e.label,
+      detail: `USB ${hex4(d.vendorId)}:${hex4(d.productId)}${d.productName ? `  ${d.productName}` : ''}`,
+      value: { usb: { desktopUsb: e, device: d } },
+    })))];
+  }
+  // A choice taken, as requestPort resolves it: the port, allowed from now
+  // on (getPorts lists it), or { desktopUsb, device } for a USB device.
+  function takeChoice(value) {
+    if (value?.usb) return value.usb;
+    granted.add(identity(value.info)); store.set(GRANTED, [...granted]);
+    const p = portFor(value.info);
+    serialPorts.set(value.path, p);
+    return p;
+  }
+  // The page's own device list (the app only): list() gives what Connect
+  // would offer, each { id, kind ('serial' or 'usb'), label, detail,
+  // usbVendorId, usbProductId, productName, usb (the desktopUsb entry) },
+  // and take(item) what requestPort would resolve for it. usbListed: USB
+  // devices are in the list (on macOS once the usb module answered, after
+  // its administrator prompt: fpvosDesktop.usb.ready()).
+  const choices = new Map();   // id -> value, from the last list()
+  const devices = Object.freeze({
+    get usbListed() { return usbStarted || app.os !== 'macos'; },
+    async list({ filters = [], desktopUsb = [] } = {}) {
+      const found = await serialChoices(filters, desktopUsb, false);
+      choices.clear();
+      return found.map((c) => {
+        choices.set(c.id, c.value);
+        const i = c.value.info, d = c.value.usb?.device;
+        return Object.freeze({ id: c.id, kind: d ? 'usb' : 'serial', label: c.label, detail: c.detail,
+          usbVendorId: i?.usbVendorId ?? d?.vendorId, usbProductId: i?.usbProductId ?? d?.productId,
+          productName: i?.product ?? d?.productName ?? '', usb: c.value.usb?.desktopUsb ?? null });
+      });
+    },
+    take(item) {
+      const value = choices.get(item?.id ?? item);
+      if (!value) throw new DOMException('That device is no longer connected.', 'NotFoundError');
+      return takeChoice(value);
+    },
+  });
+
   const serial = Object.assign(serialTarget, {
     onconnect: null,
     ondisconnect: null,
@@ -352,32 +418,11 @@
     // loader); picking one resolves { desktopUsb: entry, device }.
     async requestPort({ filters = [], desktopUsb = [], desktopAuto = 0 } = {}) {
       await pollSerial();
-      const listPorts = async () => {
-        await pollSerial();
-        const list = await invoke('serial_list');
-        const ports = list.filter((i) => i.usbVendorId != null && matches(i, filters)).map((i) => ({
-          id: i.path,
-          label: i.product || i.manufacturer || 'USB serial device',
-          detail: `${i.path.replace(/^\/dev\//, '')}  ${hex4(i.usbVendorId)}:${hex4(i.usbProductId)}`,
-          value: { path: i.path, info: i },
-        }));
-        if (!desktopUsb.length) return ports;
-        const devices = await usb.list().catch(() => []);
-        return [...ports, ...devices.flatMap((d) => desktopUsb.filter((e) => e.vendorId === d.vendorId && e.productId === d.productId).map((e) => ({
-          id: `usb ${d.key} ${e.label}`,
-          label: e.label,
-          detail: `USB ${hex4(d.vendorId)}:${hex4(d.productId)}${d.productName ? `  ${d.productName}` : ''}`,
-          value: { usb: { desktopUsb: e, device: d } },
-        })))];
-      };
+      const listPorts = () => serialChoices(filters, desktopUsb, true);
       const one = desktopAuto > 0 ? await waitForOne(listPorts, desktopAuto) : 'several';
       const port = one === 'several' ? await choose('Select the serial port of your device', listPorts) : one?.value ?? null;
-      if (port?.usb) return port.usb;
       if (!port) throw new DOMException('No port selected by the user.', 'NotFoundError');
-      granted.add(identity(port.info)); store.set(GRANTED, [...granted]);
-      const p = portFor(port.info);
-      serialPorts.set(port.path, p);
-      return p;
+      return takeChoice(port);
     },
   });
   Object.defineProperty(navigator, 'serial', { value: serial, configurable: true, enumerable: true });

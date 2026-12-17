@@ -30,7 +30,8 @@ import { p1RootIssues } from './p1-root.js';
 import { FPVOS_PREPARE, FPVOS_TRANSFER, FPVOS_INSTALL, FPVOS_REBOOT_VERIFY } from '../stages/fpvos.js';
 import { SEND_LOCATION } from '../stages/location.js';
 import { parseFpvosBundle, bundleForBoard } from './fpvos-bundle.js';
-import { enterP1Bootloader, prepareP1GndRecovery, loadP1GndRecovery, P1_STOCK_USB, P1_HID_FILTER, P1_GND_STOCK_VERSIONS, P1_AUTO } from '../stages/p1-bootstrap.js';
+import { enterP1Bootloader, prepareP1GndRecovery, loadP1GndRecovery, P1_STOCK_USB, P1_HID_FILTER, P1_GND_STOCK_VERSIONS, P1_AUTO_V2_FIRST } from '../stages/p1-bootstrap.js';
+import { loadP1GndBootstrap, stageP1Installer, P1_SSH_SECRET } from '../stages/p1-ssh-bootstrap.js';
 
 const BOARD = 1345406788;   // 0x50314744, fpvOS's backends/p1-gnd/profile.json
 
@@ -72,7 +73,7 @@ export const matchesFpvosP1Gnd = (info) => info.name === 'fpvOS updater'
   && info.hardware === 'P1_GND' && info.serial === 'fpvos-p1-gnd' && info.status === 0;
 
 const NAME = 'BETAFPV VR04 goggles or P1 HD VRX';
-const STOCK = 'stock firmware 1.0.44, 2.0.5, 2.0.6, 2.0.8 or 2.1.4 (the page detects which from its bootloader)';
+const STOCK = 'stock firmware 1.0.44, 2.0.5, 2.0.6, 2.0.8 or 2.1.4';
 const GND_UI = Object.freeze({ name: NAME, title: 'Stock BETAFPV VR04 goggles or P1 HD VRX',
         confirm: `This is a VR04 HD FPV Goggles, a VR04 HD Pro FPV Goggles or a P1 HD VRX (Standard or Nano) on ${STOCK}.`,
         ask: `Prepare this unit in the browser and install fpvOS? For the VR04 HD FPV Goggles, the VR04 HD Pro FPV Goggles and the P1 HD VRX (Standard or Nano) on ${STOCK}, kept on external power throughout. `
@@ -101,9 +102,15 @@ export const FPVOS_P1_GND = defineDevice({
     // and restarts (fpvos-update nand stock)
     stockReturn: 'bank',
     preparation: Object.freeze({ enterBootloader: enterP1Bootloader, loadRecovery: prepareP1GndRecovery, loadAssets: loadP1GndRecovery,
+      // the desktop app first tries the installer over stock's USB network and
+      // SSH (about a minute; stages/p1-ssh-bootstrap.js), and takes the
+      // bootloader steps when stock refuses it or does not answer
+      ssh: Object.freeze({ loadAssets: loadP1GndBootstrap, stage: stageP1Installer, secret: P1_SSH_SECRET,
+        modules: Object.freeze({ net: 1, ssh: 1 }), passwordLabel: 'Stock\'s root password (BETAFPV\'s)' }),
       serialFilter: P1_STOCK_USB, hidFilter: P1_HID_FILTER, stockVersions: P1_GND_STOCK_VERSIONS,
-      // found by probing (1.0.44 has the v1 bootloader, 2.x the v2 one), v1 first
-      stockVersion: P1_AUTO,
+      // found by probing (1.0.44 has the v1 bootloader, 2.x the v2 one), v2 first:
+      // ground stock 2.1.4's loader goes silent after the v1 probe (p1-hid.js)
+      stockVersion: P1_AUTO_V2_FIRST,
       // Connect asks which ground unit it is (their stock ports look the same): the
       // install card then takes that unit's own bundle, never the first listed. One
       // recovery serves all three, so the unit only picks the bundle.

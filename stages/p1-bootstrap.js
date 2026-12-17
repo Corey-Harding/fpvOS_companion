@@ -1,6 +1,6 @@
 // Fetch and verify all recovery assets before any bootloader RAM modification.
 import { P1HidRecovery, P1_RAM_FILES, P1_GND_RAM_FILES, STEADYDIGITAL_RAM_FILES, p1Bootloader, sha256 } from '../transports/p1-hid.js';
-export { enterP1Bootloader, enterSteadyDigitalBootloader, P1_STOCK_USB, STEADYDIGITAL_STOCK_USB, P1_HID_FILTER, P1_STOCK_VERSIONS, P1_GND_STOCK_VERSIONS, P1_AUTO } from '../transports/p1-hid.js';
+export { enterP1Bootloader, enterSteadyDigitalBootloader, P1_STOCK_USB, STEADYDIGITAL_STOCK_USB, P1_HID_FILTER, P1_STOCK_VERSIONS, P1_GND_STOCK_VERSIONS, P1_AUTO, P1_AUTO_V2_FIRST } from '../transports/p1-hid.js';
 export const P1_RECOVERY_BASE = new URL('../assets/p1-updater/browser-v1/', import.meta.url);
 export const P1_RECOVERY_MANIFEST_SHA256 = 'f4ae4fd24001e835b70102c6fb5dde95ab21ae597978074cc7fe42bc871bc1ee';
 export const P1_GND_RECOVERY_BASE = new URL('../assets/p1-gnd-updater/browser-v1/', import.meta.url);
@@ -49,7 +49,7 @@ export const prepareP1Recovery = (device, options = {}) => prepareP1(device, opt
 // The same bootloaders and steps as the P1 Air, with the ground recovery set.
 export const prepareP1GndRecovery = (device, options = {}) => prepareP1(device, options, P1_GND_RAM_FILES, loadP1GndRecovery);
 async function prepareP1(device, { stockVersion, signal, fetcher, assets: preloaded, progress = () => {}, log = () => {}, readTimeout, commandPause }, ramFiles, load) {
-  // 'auto' (P1_AUTO): the bootloader is found by probing, v1 first.
+  // P1_AUTO / P1_AUTO_V2_FIRST: the bootloader is found by probing, v1 / v2 first.
   const { candidates } = p1Bootloader(stockVersion);
   progress('Downloading and checking P1 recovery…');
   const assets = preloaded ?? await load({ fetcher, signal });

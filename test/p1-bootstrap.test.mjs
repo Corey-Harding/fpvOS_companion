@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import { gunzipSync } from 'node:zlib';
-import { P1HidRecovery, P1_RAM_FILES, P1_GND_RAM_FILES, P1_STOCK_VERSIONS, P1_GND_STOCK_VERSIONS, enterP1Bootloader, sha256 } from '../transports/p1-hid.js';
+import { P1HidRecovery, P1_RAM_FILES, P1_GND_RAM_FILES, P1_STOCK_VERSIONS, P1_GND_STOCK_VERSIONS, P1_AUTO, P1_AUTO_V2_FIRST, enterP1Bootloader, sha256 } from '../transports/p1-hid.js';
 import { loadP1Recovery, loadP1GndRecovery, prepareP1Recovery, prepareP1GndRecovery, prepareSteadyDigitalRecovery } from '../stages/p1-bootstrap.js';
 import { crc32 } from '../checksum.js';
 const TABLE = 0x2ffbf290, MAGIC = 0x2ffbf378, CALLBACK = 0x2ffbf330;
@@ -520,6 +520,55 @@ test('auto: a loader answering neither probe fails naming both, with no command 
     assert.ok(device.writes.every(w => (w.address === V1_MAGIC || w.address === V2_MAGIC) && w.bytes === 1));
     assert.equal(device.commands.length, 0);
   } finally { await link.close(); }
+});
+// Ground units (P1_AUTO_V2_FIRST): the v2 probe first, the v1 one only once v2 got no reply.
+// The P1 HD VRX's ground stock 2.1.4 loader: a v2 loader that goes silent for good
+// once it has had a v1 probe (2026-12-16).
+function silencedByV1Probe(device) {
+  const send = device.sendReport.bind(device);
+  device.sendReport = async (...a) => { await send(...a); if (device.writes.some(w => w.address === V1_MAGIC)) device.dropReplies = true; };
+  return device;
+}
+test('ground units probe v2 first: a 2.x loader is found with no v1 probe at all', async () => {
+  const device = new FakeHid('v2'), link = new P1HidRecovery(device, { stockVersion: P1_AUTO_V2_FIRST, readTimeout: 20, commandPause: 0 });
+  const logs = []; link.log = (t) => logs.push(t);
+  await link.open();
+  try {
+    await link.identify(await autoPolicy(device));
+    assert.equal(link.bootloader, 'v2'); assert.equal(link.writeChunk, 15);
+    assert.deepEqual(device.writes[0], { address: V2_MAGIC, bytes: 1 });
+    assert.ok(!device.writes.some(w => w.address === V1_MAGIC), 'no v1 probe on a v2 loader');
+    assert.match(logs.join('\n'), /Detected and verified the P1 stock 2\.x bootloader/);
+  } finally { await link.close(); }
+});
+test('ground units probe v2 first: a loader silenced by the v1 probe (ground 2.1.4) is still found', async () => {
+  const policy = await autoPolicy(new FakeHid('v2'));
+  // the air unit's order leaves it silent
+  const air = silencedByV1Probe(new FakeHid('v2')); await air.fingerprints();
+  const first = new P1HidRecovery(air, { stockVersion: P1_AUTO, readTimeout: 20 }); await first.open();
+  try { await assert.rejects(first.identify(policy), /No compatible P1 bootloader reply/); } finally { await first.close(); }
+  // the ground order reaches it before any v1 probe
+  const gnd = silencedByV1Probe(new FakeHid('v2')); await gnd.fingerprints();
+  const link = new P1HidRecovery(gnd, { stockVersion: P1_AUTO_V2_FIRST, readTimeout: 20 }); await link.open();
+  try { await link.identify(policy); assert.equal(link.bootloader, 'v2'); } finally { await link.close(); }
+});
+test('ground units probe v2 first: a v1 loader gets every v2 probe, then is found by the v1 one', async () => {
+  const device = new FakeHid('v1'), link = new P1HidRecovery(device, { stockVersion: P1_AUTO_V2_FIRST, readTimeout: 20, commandPause: 0 });
+  await link.open();
+  try {
+    await link.identify(await autoPolicy(device));
+    assert.equal(link.bootloader, 'v1');
+    const firstV1 = device.writes.findIndex(w => w.address === V1_MAGIC);
+    assert.equal(firstV1, 4, 'every v2 attempt, then the v1 probe');
+    assert.ok(device.writes.slice(0, firstV1).every(w => w.address === V2_MAGIC && w.bytes === 1));
+    assert.match(link.diagnostics(), /trying the v2 .*\n(.*\n)*.*trying the v1/);
+  } finally { await link.close(); }
+});
+test('the air unit detects v1 first, every ground unit v2 first', async () => {
+  const { FPVOS_P1_AIR: air } = await import('../devices/fpvos-p1-air.js');
+  const { FPVOS_P1_GND: gnd } = await import('../devices/fpvos-p1-gnd.js');
+  assert.equal(air.meta.preparation.stockVersion, P1_AUTO);
+  assert.equal(gnd.meta.preparation.stockVersion, P1_AUTO_V2_FIRST);
 });
 test('auto: a policy missing either bootloader is rejected before any probe', async () => {
   const device = new FakeHid('v1'), { v1 } = await autoPolicy(device);
