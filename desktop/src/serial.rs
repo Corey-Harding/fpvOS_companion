@@ -90,8 +90,20 @@ pub fn list() -> Result<Vec<PortInfo>, String> {
 // waited for that read to end, and the write's timeout (the port's, not the
 // handle's) made each idle read wait 10 s. A 1 MiB FILE_DATA then left after
 // its reply deadline (the P1 Air install on Windows, 1.2.4).
+/// Whether the page may open `path`: a port the system lists now, a USB
+/// device's, with an id in policy::SERIAL. Not any path the page names.
+pub fn allowed(ports: &[PortInfo], path: &str) -> Result<(), String> {
+    let port = ports.iter().find(|p| p.path == path).ok_or_else(|| format!("{path}: not a serial port on this computer now."))?;
+    match (port.usb_vendor_id, port.usb_product_id) {
+        (Some(v), Some(p)) if crate::policy::serial_allowed(v, p) => Ok(()),
+        (Some(v), Some(p)) => Err(format!("{path}: not a unit this app opens (USB {v:04x}:{p:04x}). A newer fpvOS Companion app may know it.")),
+        _ => Err(format!("{path}: not a USB unit's port.")),
+    }
+}
+
 impl Serial {
     pub fn open(&self, path: &str, baud: u32, on: impl Fn(Event) + Send + 'static) -> Result<u32, String> {
+        allowed(&list()?, path)?;
         let port = serialport::new(path, baud)
             .timeout(READ_WAIT)
             .open()
@@ -259,6 +271,38 @@ mod tests {
         let _unit = echo.join().unwrap();
         serial.close(id);
         assert!(serial.write(id, &[0]).is_err(), "a closed port took a write");
+    }
+
+    fn port(path: &str, id: Option<(u16, u16)>) -> PortInfo {
+        PortInfo { path: path.into(), usb_vendor_id: id.map(|i| i.0), usb_product_id: id.map(|i| i.1), serial_number: None, manufacturer: None, product: None }
+    }
+
+    #[test]
+    fn only_a_listed_units_port_opens() {
+        let ports = [
+            port("/dev/cu.usbmodem1101", Some((0x1d6b, 0x0104))),
+            port("/dev/cu.usbserial-A50285BI", Some((0x0403, 0x6001))),
+            port("/dev/cu.Bluetooth-Incoming-Port", None),
+        ];
+        assert!(allowed(&ports, "/dev/cu.usbmodem1101").is_ok());
+        assert!(allowed(&ports, "/dev/cu.usbserial-A50285BI").unwrap_err().contains("0403:6001"));
+        assert!(allowed(&ports, "/dev/cu.Bluetooth-Incoming-Port").is_err());
+        // a path the system does not list as a port: a file, another device node
+        assert!(allowed(&ports, "/dev/disk0").is_err());
+        assert!(allowed(&ports, "/dev/tty.usbmodem1101").is_err());
+        assert!(allowed(&[], "/dev/cu.usbmodem1101").is_err());
+    }
+
+    // A real port that is not a unit's (a pseudo-terminal): the page's open is
+    // refused, where it was opened before.
+    #[test]
+    fn open_refuses_a_port_that_is_not_a_units() {
+        let (_unit, page) = serialport::TTYPort::pair().expect("pty pair");
+        let path = page.name().expect("the pty's path");
+        let serial = Serial::default();
+        let refused = serial.open(&path, 115200, |_| {}).expect_err("a pty was opened for the page");
+        assert!(refused.contains("not a"), "{refused}");
+        assert!(serial.open.lock().unwrap().is_empty());
     }
 
     #[test]

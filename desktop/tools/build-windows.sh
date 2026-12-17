@@ -7,7 +7,8 @@
 # Needs MinGW-w64 (x86_64-w64-mingw32-gcc) and Rust's x86_64-pc-windows-gnu
 # target: the runner's image on .56 has both (desktop/ci/Dockerfile). On a Mac
 # the rustup toolchain is used (Homebrew's cargo has no Windows std).
-# FPVOS_BETAFPV_STOCK_PASSWORDS (comma-separated), when set, is built in (policy::secret).
+# FPVOS_BETAFPV_STOCK_PASSWORDS (comma-separated), when set, is built in (policy::secret),
+# scrambled: checked below.
 set -euo pipefail
 DESKTOP=$(cd "$(dirname "$0")/.." && pwd)
 OUT=${OUT:-$DESKTOP/dist}
@@ -32,6 +33,7 @@ export FPVOS_WINUSB_HELPER=$DESKTOP/windows/out/fpvos-winusb.exe
 # still succeeds.)
 "$CARGO" build --release --locked --target $TARGET
 EXE=target/$TARGET/release/fpvos-companion.exe
+tools/no-plain-passwords.sh "$EXE"
 
 STAGE=$(mktemp -d)
 trap 'rm -rf "$STAGE"' EXIT

@@ -51,7 +51,8 @@ and, on Windows, `win` (SetupAPI's device list and the libwdi helper, built by
 ## Layout
 
 - `src/main.rs`: the window, the page it may show, the module commands, `FPVOS_DESKTOP`
-- `src/policy.rs`: the allowed USB ids, the link addresses, the secrets
+- `src/policy.rs`: the allowed USB ids (serial ports too), the link addresses, the secrets and where each may be sent
+- `src/scramble.rs`: the stock passwords are not plain text in the executable (`tools/no-plain-passwords.sh` checks a build)
 - `src/serial.rs`: serial ports (list with USB ids, open, write, signals; reads stream to the page on a channel)
 - `src/usb.rs`: the `usb` module on libusb
 - `src/helper.rs`: the `usb` backend: in process, or on macOS (not root) the same code run as root by `--usb-helper`, after one administrator prompt, over a Unix socket in a private folder; it exits when the app goes
@@ -59,7 +60,7 @@ and, on Windows, `win` (SetupAPI's device list and the libwdi helper, built by
 - `src/net.rs`: the `net` and `ssh` modules on `engine::rndis`, `net` and `ssh`
 - `src/engine/`: the RNDIS host, the userspace TCP stack, SSH, and Windows' device list and WinUSB binding
 - `windows/build-winusb-helper.sh`: the libwdi helper (`fpvos-winusb.exe`), cross-built with MinGW-w64
-- `capabilities/default.json`: the commands are granted to the Companion's site and to localhost only; any other site opens in the system browser
+- `capabilities/default.json`: the commands are granted to the Companion's site only; any other site opens in the system browser. A checkout served on this computer gets them when the app is started on it with `--page` (that one address and port, nothing else on localhost)
 - `shim/index.html`: the page shown when the site cannot be reached
 
 Connect's device list shows serial ports and, in the app, the units a recipe

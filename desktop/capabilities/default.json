@@ -1,15 +1,13 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "companion-pages",
-  "description": "The Companion's own pages (the site, or a checkout served on this computer) get the native modules; no other page does. The patterns are origins, not paths: on Windows Tauri checks the IPC request's Origin header, which has no path, so https://gehee.github.io/fpvOS_companion/* refused every command there. The window itself only ever shows the Companion's pages (is_flasher_page in main.rs sends any other page to the browser).",
+  "description": "The Companion's own site gets the native modules; no other page does. A checkout served on this computer gets them only when the app is started on it (--page http://127.0.0.1:PORT/: main.rs adds that one origin, dev_capability), never localhost as a whole. The patterns are origins, not paths: on Windows Tauri checks the IPC request's Origin header, which has no path, so https://gehee.github.io/fpvOS_companion/* refused every command there. The window itself only ever shows the Companion's pages (is_flasher_page in main.rs sends any other page to the browser).",
   "windows": [
     "main"
   ],
   "remote": {
     "urls": [
-      "https://gehee.github.io/*",
-      "http://localhost:*/*",
-      "http://127.0.0.1:*/*"
+      "https://gehee.github.io/*"
     ]
   },
   "permissions": [

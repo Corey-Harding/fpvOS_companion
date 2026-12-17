@@ -4,7 +4,8 @@
 # one-liner needs, as fpvOS-Companion-macOS.zip in OUT (default desktop/dist).
 #   desktop/tools/build-macos.sh
 # Needs the Tauri CLI (cargo install tauri-cli --version '^2').
-# FPVOS_BETAFPV_STOCK_PASSWORDS (comma-separated), when set, is built in (policy::secret).
+# FPVOS_BETAFPV_STOCK_PASSWORDS (comma-separated), when set, is built in (policy::secret),
+# scrambled: checked below.
 set -euo pipefail
 DESKTOP=$(cd "$(dirname "$0")/.." && pwd)
 OUT=${OUT:-$DESKTOP/dist}
@@ -13,6 +14,7 @@ cd "$DESKTOP"
 
 cargo tauri build --bundles app -- --locked
 APP="target/release/bundle/macos/fpvOS Companion.app"
+tools/no-plain-passwords.sh "$APP/Contents/MacOS/fpvos-companion"
 cp ../LICENSE "$APP/Contents/Resources/LICENSE.txt"
 codesign --force --deep --sign - "$APP"
 codesign --verify --strict "$APP"

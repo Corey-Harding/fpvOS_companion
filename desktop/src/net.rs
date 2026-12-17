@@ -186,10 +186,17 @@ pub fn exec(exec: Exec, input: Vec<u8>, sink: Sink) -> Result<serde_json::Value,
         (None, Some(_)) => return Err("Not a host this app connects to.".into()),
         _ => return Err("Give either a USB link or a system host.".into()),
     }
-    // the page's password as typed; a secret's: comma-separated, each in turn
+    // the page's password as typed; a secret's: comma-separated, each in turn,
+    // and only to the unit it is for (policy::secret_use), over its USB link
     let passwords: Vec<String> = match (&exec.password, &exec.secret) {
         (Some(p), _) => vec![p.clone()],
-        (None, Some(name)) => secret_passwords(policy::secret(name).ok_or_else(|| format!("This build of the app has no secret \"{name}\"."))?),
+        (None, Some(name)) => {
+            let Some(link) = &exec.link else {
+                return Err(format!("The app's \"{name}\" goes over a unit's USB link only."));
+            };
+            policy::secret_use(name, (link.vendor_id, link.product_id), link.remote, link.port, &exec.user)?;
+            secret_passwords(&policy::secret(name).ok_or_else(|| format!("This build of the app has no secret \"{name}\"."))?)
+        }
         (None, None) => return Err("No password.".into()),
     };
     let passwords: Vec<&str> = passwords.iter().map(String::as_str).collect();
@@ -240,7 +247,32 @@ pub fn exec(exec: Exec, input: Vec<u8>, sink: Sink) -> Result<serde_json::Value,
 
 #[cfg(test)]
 mod tests {
-    use super::secret_passwords;
+    use super::{exec, secret_passwords, Exec, Link, SystemHost};
+
+    const STOCK: &str = "betafpv-p1-stock-root";
+    fn ask(link: Option<Link>, system: Option<SystemHost>, user: &str) -> String {
+        let e = Exec { link, system, user: user.into(), password: None, secret: Some(STOCK.into()), command: "true".into() };
+        exec(e, Vec::new(), Box::new(|_| {})).expect_err("a secret outside its bounds")
+    }
+    fn stock_link(remote: [u8; 4], port: u16) -> Link {
+        Link { vendor_id: 0x1d6b, product_id: 0x0101, local: [192, 168, 3, 50], prefix: 24, remote, port, connect_timeout_ms: 1000 }
+    }
+
+    // Refused before any connection, and before the secret's value is looked
+    // at (so the same in a build with none).
+    #[test]
+    fn a_secret_never_goes_to_the_computers_network() {
+        let fpvos = SystemHost { host: [192, 168, 2, 1], port: 22, connect_timeout_ms: 1000 };
+        assert_eq!(ask(None, Some(fpvos), "root"), format!("The app's \"{STOCK}\" goes over a unit's USB link only."));
+    }
+    #[test]
+    fn a_secret_only_goes_to_its_unit_on_the_link() {
+        let not_for = format!("The app's \"{STOCK}\" is not for that unit, address or user.");
+        assert_eq!(ask(Some(stock_link([192, 168, 3, 1], 22)), None, "root"), not_for);
+        assert_eq!(ask(Some(stock_link([192, 168, 3, 98], 22)), None, "root"), not_for);
+        assert_eq!(ask(Some(stock_link([192, 168, 3, 99], 2222)), None, "root"), not_for);
+        assert_eq!(ask(Some(stock_link([192, 168, 3, 99], 22)), None, "admin"), not_for);
+    }
     #[test]
     fn a_secret_is_a_comma_separated_list() {
         assert_eq!(secret_passwords("one"), ["one"]);

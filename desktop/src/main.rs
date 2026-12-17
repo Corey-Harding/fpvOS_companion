@@ -4,7 +4,7 @@
 //! recipes are the site's, updated with each deploy); the app gives it a
 //! small, versioned set of USB building blocks, bounded by policy.rs:
 //!
-//!   serial  the computer's serial ports (Web Serial, in the shim)
+//!   serial  the units' serial ports, policy::SERIAL (Web Serial, in the shim)
 //!   usb     claim an interface, control/bulk/interrupt transfers, for the
 //!           devices policy::USB lists (WebHID for the bootloader, in the shim)
 //!   driver  Windows: WinUSB on such a device, once per PC
@@ -17,7 +17,8 @@
 //!
 //!   fpvos-companion [--page URL]   the window, on the live page or URL (a
 //!                                /preview/ page, or a checkout served on
-//!                                localhost); also FPVOS_COMPANION_URL
+//!                                localhost: that one address then gets the
+//!                                commands too); also FPVOS_COMPANION_URL
 //!   fpvos-companion --gist ID[/REV]   the page on a gist's test catalog
 //!   fpvos-companion://gist/ID[/REV]   the same from a link, once asked
 //!                                (src/gist.rs); a second start hands its
@@ -34,6 +35,7 @@ mod handover;
 mod helper;
 mod net;
 mod policy;
+mod scramble;
 mod serial;
 mod usb;
 
@@ -54,17 +56,44 @@ const LIVE_PAGE: &str = "https://gehee.github.io/fpvOS_companion/";
 /// which they need, and ask for a newer app when this one is older.
 const MODULES: &[(&str, u32)] = &[("serial", 1), ("usb", 1), ("driver", 1), ("net", 1), ("ssh", 2)];
 
+/// A checkout's page the app was started on (--page http://127.0.0.1:PORT/):
+/// its origin, "http://127.0.0.1:8781". The one address on this computer that
+/// is shown in the window and gets the commands; none without --page.
+static DEV_PAGE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+
+/// A page served on this computer: its origin.
+fn local_origin(url: &Url) -> Option<String> {
+    (url.scheme() == "http" && matches!(url.host_str(), Some("localhost" | "127.0.0.1"))).then(|| url.origin().ascii_serialization())
+}
+
 /// Pages the window may show, and that get the native commands (as in
-/// capabilities/default.json): the flasher's site, or this computer.
+/// capabilities/default.json, and dev_capability): the Companion's site, or
+/// the checkout the app was started on.
 fn is_flasher_page(url: &Url) -> bool {
+    is_page(url, DEV_PAGE.get().and_then(|o| o.as_deref()))
+}
+
+fn is_page(url: &Url, dev: Option<&str>) -> bool {
     match url.scheme() {
         // the Companion's site (its live page and the previews under it)
         "https" => url.host_str() == Some("gehee.github.io") && url.path().starts_with("/fpvOS_companion/"),
-        "http" => matches!(url.host_str(), Some("localhost" | "127.0.0.1")),
+        "http" => dev.is_some() && local_origin(url).as_deref() == dev,
         // the app's own fallback page, and about:blank
         "tauri" | "about" | "data" | "blob" => true,
         _ => url.host_str() == Some("tauri.localhost"),
     }
+}
+
+/// The commands for the checkout's page: capabilities/default.json's own
+/// list, for that one origin (any other port on this computer gets none).
+fn dev_capability(origin: &str) -> String {
+    let mut cap: serde_json::Value = serde_json::from_str(include_str!("../capabilities/default.json")).expect("capabilities/default.json");
+    let c = cap.as_object_mut().expect("a capability");
+    c.remove("$schema");
+    c.insert("identifier".into(), json!("companion-dev-page"));
+    c.insert("description".into(), json!("The checkout the app was started on with --page."));
+    c.insert("remote".into(), json!({ "urls": [format!("{origin}/*")] }));
+    cap.to_string()
 }
 
 fn open_in_browser(url: &str) -> Result<(), String> {
@@ -162,6 +191,7 @@ fn desktop_info() -> serde_json::Value {
         "version": env!("CARGO_PKG_VERSION"),
         "os": std::env::consts::OS,
         "modules": MODULES.iter().map(|(k, v)| (k.to_string(), json!(v))).collect::<serde_json::Map<_, _>>(),
+        "serial": policy::SERIAL.iter().map(|(v, p, _)| json!({ "vendorId": v, "productId": p })).collect::<Vec<_>>(),
         "usb": policy::USB.iter().map(|(v, p, _)| json!({ "vendorId": v, "productId": p })).collect::<Vec<_>>(),
         "net": policy::NET.iter().map(|(v, p, _)| json!({ "vendorId": v, "productId": p })).collect::<Vec<_>>(),
         "secrets": policy::secret_names(),
@@ -344,19 +374,29 @@ fn ssh_exec(blobs: State<'_, Blobs>, exec: net::Exec, input: Option<u32>, on_eve
     )
 }
 
-fn page_url(args: &[String]) -> Url {
+/// The page to start on, and, for a checkout on this computer, its origin
+/// (DEV_PAGE).
+fn page_url(args: &[String]) -> (Url, Option<String>) {
     let given = args
         .iter()
         .position(|a| a == "--page")
         .and_then(|i| args.get(i + 1).cloned())
         .or_else(|| std::env::var("FPVOS_COMPANION_URL").ok());
-    match given.as_deref().map(Url::parse) {
-        Some(Ok(u)) if is_flasher_page(&u) => u,
+    start_page(given.as_deref())
+}
+
+fn start_page(given: Option<&str>) -> (Url, Option<String>) {
+    match given.map(Url::parse) {
+        Some(Ok(u)) if local_origin(&u).is_some() => {
+            let origin = local_origin(&u);
+            (u, origin)
+        }
+        Some(Ok(u)) if is_page(&u, None) && u.scheme() == "https" => (u, None),
         Some(_) => {
             eprintln!("--page: only the Companion's site or localhost; using {LIVE_PAGE}");
-            Url::parse(LIVE_PAGE).unwrap()
+            (Url::parse(LIVE_PAGE).unwrap(), None)
         }
-        None => Url::parse(LIVE_PAGE).unwrap(),
+        None => (Url::parse(LIVE_PAGE).unwrap(), None),
     }
 }
 
@@ -416,7 +456,8 @@ fn main() {
         }
         None => None,
     };
-    let start = page_url(&args);
+    let (start, dev_page) = page_url(&args);
+    DEV_PAGE.set(dev_page.clone()).expect("set once");
     // --gist: the start page on that catalog (typed, so not asked about)
     let page = gist_arg.as_ref().map_or_else(|| start.clone(), |g| gist::page_with(&start, g));
     let page_for_links = start.clone();
@@ -483,6 +524,9 @@ fn main() {
             ssh_exec,
         ])
         .setup(move |app| {
+            if let Some(origin) = &dev_page {
+                app.add_capability(dev_capability(origin))?;
+            }
             WebviewWindowBuilder::new(app, "main", WebviewUrl::External(page.clone()))
                 .title("fpvOS Companion")
                 .inner_size(900.0, 860.0)
@@ -632,14 +676,69 @@ mod acl_tests {
             "https://gehee.github.io/fpvOS_companion/",
             "https://gehee.github.io/fpvOS_companion/?gist=abc",
             "https://gehee.github.io/fpvOS_companion/preview/",
-            "http://localhost:8000",
-            "http://127.0.0.1:8000/",
         ] {
             assert!(allowed(url), "{url} is refused");
         }
         for url in ["https://example.com", "https://gehee.github.io.example.com", "http://gehee.github.io", "https://evil.github.io"] {
             assert!(!allowed(url), "{url} is allowed");
         }
+    }
+
+    // This computer's own pages get nothing by default: whatever serves on
+    // some port here is not the Companion.
+    #[test]
+    fn no_page_on_this_computer_reaches_the_commands_by_default() {
+        for url in ["http://localhost:8000", "http://127.0.0.1:8000/", "http://127.0.0.1", "http://localhost/", "http://127.0.0.1:8781/index.html"] {
+            assert!(!allowed(url), "{url} is allowed");
+        }
+        assert!(!CAPABILITY.contains("localhost") || !capability()["remote"]["urls"].to_string().contains("localhost"));
+    }
+
+    // --page on a checkout: that origin, and no other port.
+    #[test]
+    fn a_checkout_the_app_was_started_on_reaches_them_alone() {
+        let (page, dev) = super::start_page(Some("http://127.0.0.1:8781/?device=fpvos#flasher"));
+        assert_eq!(page.as_str(), "http://127.0.0.1:8781/?device=fpvos#flasher");
+        assert_eq!(dev.as_deref(), Some("http://127.0.0.1:8781"));
+        let cap: serde_json::Value = serde_json::from_str(&super::dev_capability(dev.as_deref().unwrap())).unwrap();
+        // what Tauri itself reads it as
+        let _: tauri::utils::acl::capability::CapabilityFile = super::dev_capability("http://127.0.0.1:8781").parse().expect("a capability");
+        let urls: Vec<UrlPattern> = cap["remote"]["urls"].as_array().unwrap().iter().map(|p| p.as_str().unwrap().parse().unwrap()).collect();
+        assert_eq!(urls.len(), 1);
+        let reaches = |url: &str| urls.iter().any(|p| p.test(&Url::parse(url).unwrap()));
+        // (Windows checks the origin alone, no path)
+        for url in ["http://127.0.0.1:8781", "http://127.0.0.1:8781/", "http://127.0.0.1:8781/index.html?gist=abc"] {
+            assert!(reaches(url), "{url} is refused");
+        }
+        for url in ["http://127.0.0.1:8782/", "http://127.0.0.1/", "http://localhost:8781/", "http://127.0.0.1:18781/", "https://127.0.0.1:8781/", "http://127.0.0.1.example.com:8781/"] {
+            assert!(!reaches(url), "{url} is allowed");
+        }
+        // the same commands as the site's pages, for the same window
+        assert_eq!(cap["permissions"], capability()["permissions"]);
+        assert_eq!(cap["windows"], capability()["windows"]);
+        assert_ne!(cap["identifier"], capability()["identifier"]);
+    }
+
+    #[test]
+    fn the_window_shows_the_site_and_the_checkout_it_was_started_on() {
+        let page = |url: &str, dev: Option<&str>| super::is_page(&Url::parse(url).unwrap(), dev);
+        assert!(page("https://gehee.github.io/fpvOS_companion/", None));
+        assert!(page("https://gehee.github.io/fpvOS_companion/preview/", Some("http://127.0.0.1:8781")));
+        // no --page: nothing on this computer
+        assert!(!page("http://127.0.0.1:8781/", None));
+        assert!(!page("http://localhost:3000/", None));
+        // --page: that origin only
+        assert!(page("http://127.0.0.1:8781/?gist=abc", Some("http://127.0.0.1:8781")));
+        assert!(!page("http://127.0.0.1:3000/", Some("http://127.0.0.1:8781")));
+        assert!(!page("http://localhost:8781/", Some("http://127.0.0.1:8781")));
+        assert!(!page("https://gehee.github.io/another/", Some("http://127.0.0.1:8781")));
+        assert!(!page("https://example.com/", Some("http://127.0.0.1:8781")));
+        // what --page takes
+        assert_eq!(super::start_page(None), (Url::parse(super::LIVE_PAGE).unwrap(), None));
+        assert_eq!(super::start_page(Some("https://example.com/")), (Url::parse(super::LIVE_PAGE).unwrap(), None));
+        assert_eq!(super::start_page(Some("http://192.168.1.10:8781/")), (Url::parse(super::LIVE_PAGE).unwrap(), None));
+        assert_eq!(super::start_page(Some("https://gehee.github.io/fpvOS_companion/preview/")).1, None);
+        assert_eq!(super::start_page(Some("http://localhost:8781/")).1.as_deref(), Some("http://localhost:8781"));
     }
 
     fn quoted_after<'a>(text: &'a str, start: &str, end: &str) -> Vec<&'a str> {

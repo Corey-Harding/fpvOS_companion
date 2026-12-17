@@ -1,8 +1,11 @@
+#[path = "src/scramble.rs"]
+mod scramble;
+
 fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         winusb_helper();
     }
-    println!("cargo:rerun-if-env-changed=FPVOS_BETAFPV_STOCK_PASSWORDS");
+    stock_passwords();
     // The commands the page may call. Each gets an allow-<name> permission,
     // granted to the flasher's own pages only (capabilities/default.json).
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
@@ -34,6 +37,18 @@ fn main() {
         ]),
     ))
     .expect("tauri build");
+}
+
+// BETAFPV's stock root passwords (FPVOS_BETAFPV_STOCK_PASSWORDS, from the
+// release environment, comma-separated), for policy::secret: scrambled, so
+// the executable does not hold them as plain text. None set: an empty file,
+// and a build with no secret.
+fn stock_passwords() {
+    println!("cargo:rerun-if-env-changed=FPVOS_BETAFPV_STOCK_PASSWORDS");
+    println!("cargo:rerun-if-changed=src/scramble.rs");
+    let plain = std::env::var("FPVOS_BETAFPV_STOCK_PASSWORDS").unwrap_or_default();
+    let dest = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("stock-passwords.bin");
+    std::fs::write(dest, scramble::scramble(plain.trim().as_bytes())).unwrap();
 }
 
 // The WinUSB driver helper (libwdi, built by windows/build-winusb-helper.sh),
