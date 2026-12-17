@@ -201,6 +201,9 @@ export function parseDeviceInfo(p) {
     maxChunk: i32(p, 0),
     sdk: cstr(p, 4, 32),
     name: cstr(p, 36, 64),
+    // fpvOS updaters: the name field's second half, after its NUL: the first
+    // compatible of the device tree the unit booted with ('' from older ones)
+    unitTree: cstr(p, 68, 32),
     cpuTemp: i32(p, 100),
     firmware: cstr(p, 104, 64),
     serial: cstr(p, 168, 32),

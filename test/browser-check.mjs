@@ -571,6 +571,24 @@ async function unitChoice() {
   await chooseFile(gogglesFwu);
   await until("/not for this unit/.test(document.querySelector('#checks').textContent)", 10000, 'the goggles\' file refused on a P1 HD VRX').catch(async (e) => fail.push(`${e.message.split(';')[0]}: ${await js("document.querySelector('#checks').textContent")}`));
   if (!await js("document.querySelector('#flash').disabled")) fail.push('a goggles file can be installed on a unit said to be a P1 HD VRX');
+  // an fpvOS updater that says which unit it is (its device tree): not asked,
+  // its own bundle chosen, the other units' not listed, another unit's file refused
+  await connectedPage('?device=p1gnd&unitTree=betafpv%2Cp1-nano-vrx');
+  await until("document.querySelector('#release').value === 'test-units/vrx'", 5000, 'the VRX\'s image picked, unasked')
+    .catch((e) => fail.push(e.message.split(';')[0]));
+  await new Promise((r) => setTimeout(r, 500));
+  if (await js("document.querySelector('#unit-choice').open")) fail.push('asked which unit, though the unit said');
+  const own = String(await listed()).split('|').filter((o) => !o.startsWith('test:')).join('|');
+  if (own !== 'test-units/vrx=fpvOS test-units · P1 HD VRX (Standard or Nano) · latest') fail.push(`the unit said, listed: ${own}`);
+  if (!/the unit says it is the P1 HD VRX/.test(await js("document.querySelector('#log').textContent"))) fail.push('not logged which unit it said');
+  await chooseFile(gogglesFwu);
+  await until("/not for this unit/.test(document.querySelector('#checks').textContent)", 10000, 'the goggles\' file refused on a unit that says P1 HD VRX')
+    .catch((e) => fail.push(e.message.split(';')[0]));
+  // the RAM recovery's tree (any ground unit) says nothing: asked
+  await connectedPage('?device=p1gnd&unitTree=betafpv%2Cp1-gnd');
+  await until("document.querySelector('#unit-choice').open", 5000, 'which ground unit, on the recovery\'s tree')
+    .catch((e) => fail.push(e.message.split(';')[0]));
+  await js("document.querySelector('#unit-choice').open && document.querySelector('#unit-choice').close('cancel')");
   return fail;
 }
 

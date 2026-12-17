@@ -42,6 +42,19 @@ export const P1_GND_UNITS = Object.freeze([
   Object.freeze({ id: 'goggles-pro', compatible: 'betafpv,p1-goggle-pro', name: 'VR04 HD Pro FPV Goggles' }),
   Object.freeze({ id: 'vrx', compatible: 'betafpv,p1-nano-vrx', name: 'P1 HD VRX (Standard or Nano)' }),
 ]);
+// Which ground unit a connected fpvOS one is, or null: from the updater's
+// answer (its device tree, unitTree: fpvOS from 12-17), else, in the desktop
+// app, from the unit's USB product name (fpvOS sets it per unit at boot,
+// etc/default/ar9311-usb; macOS lists "-" as "_"). The RAM recovery a stock
+// install runs on boots a tree for any of them ("betafpv,p1-gnd"): null.
+const PRODUCT_UNITS = Object.freeze([[/^P1 goggles Pro\b/i, 'goggles-pro'], [/^P1 goggles\b/i, 'goggles'], [/^P1 VRX\b/i, 'vrx']]);
+export function p1GndUnitOf(info, product = '') {
+  const tree = P1_GND_UNITS.find((u) => u.compatible === info?.unitTree);
+  if (tree) return tree.id;
+  if (info?.unitTree === 'betafpv,p1-gnd' || !/fpvOS/.test(product ?? '')) return null;
+  return PRODUCT_UNITS.find(([re]) => re.test(product))?.[1] ?? null;
+}
+
 const contains = (bytes, text) => {
   const want = new TextEncoder().encode(text);
   outer: for (let i = bytes.indexOf(want[0]); i >= 0 && i + want.length <= bytes.length; i = bytes.indexOf(want[0], i + 1)) {
@@ -93,8 +106,13 @@ export const FPVOS_P1_GND = defineDevice({
     usb: [{ usbVendorId: 0x1d6b, usbProductId: 0x0104 }, { usbVendorId: 0x4152, usbProductId: 0x8030 },
       { usbVendorId: 0x1d6b, usbProductId: 0x8030 }],
     deviceVersion: () => null,
-    // one identity for both units: the updater does not say which it runs on
-    describe: (info) => ({ model: 'BETAFPV P1 ground unit', fpvos: true, firmware: fpvosVersion(info) }),
+    // one identity for every unit; the updater's device tree says which (unitOf)
+    describe: (info) => {
+      const unit = P1_GND_UNITS.find((u) => u.id === p1GndUnitOf(info));
+      return { model: unit ? `BETAFPV ${unit.name}` : 'BETAFPV P1 ground unit', fpvos: true, firmware: fpvosVersion(info) };
+    },
+    // which of them is connected, when the unit says (askUnit asks otherwise)
+    unitOf: p1GndUnitOf,
     deviceModes: (info) => deviceModeOf(info) !== null,
     // the unit runs from RAM: bridge lasts until it restarts
     bridgeKept: false,

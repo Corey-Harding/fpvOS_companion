@@ -278,6 +278,12 @@ async function openPort(port) {
     state.stranded = leftInUpdateMode(state.info, port.getInfo());
     state.profile = state.stranded ? null : profileForDevice(state.info, port.getInfo());
     state.unlockOverride = null;
+    // a unit that says which it is (the P1 ground units on fpvOS): not asked
+    const said = state.profile?.meta.unitOf?.(state.info, port.info?.product);
+    if (said) {
+      state.unitId = said;
+      log(`the unit says it is the ${state.profile.meta.preparation?.units?.find((u) => u.id === said)?.name ?? said}`);
+    }
     log(`connected: ${state.info.firmware || state.info.name} (hw ${state.info.hardware}, sn ${state.info.serial})`);
     logUnit(state.info);
     // Back from bridge mode, the unit is on USB again before it has reloaded

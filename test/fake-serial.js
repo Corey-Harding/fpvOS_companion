@@ -128,6 +128,8 @@
           // ?p1Version=V&p1Temp=C: a P1 updater that reports its image's version and SoC temperature
           // (by default a build with the root on flash: fpvOS refuses the others' bundles)
           i32(0, 1 << 20); str(4, type === 'p1' && params.get('p1Version') || (type === 'p1' || type === 'p1gnd' ? '2026.11.beta1+gee0531f0' : 'development')); str(36, 'fpvOS updater');
+          // ?unitTree=: the updater's device tree after the name (fpvOS from 12-17)
+          if (type === 'p1gnd' && params.get('unitTree')) str(68, params.get('unitTree'));
           // (window.__fake.temp changes it while the page runs; ?unitTemp=C on a P1 ground unit too)
           const temp = fake.temp ?? Number(params.get(type === 'p1' ? 'p1Temp' : 'unitTemp') || 0);
           if ((type === 'p1' || type === 'p1gnd') && temp) i32(100, temp);
