@@ -774,6 +774,13 @@ async function configuration() {
   if (!await js("document.querySelector('#go-configure').hidden && document.querySelector('#go-gallery').hidden")) fail.push('home, disconnected: Configuration or Gallery card shows');
   await js("document.querySelector('#header-connect').click()");
   await until("location.hash === '#flasher' && !document.querySelector('#flow').hidden", 5000, 'stock unit: its install in the Flasher');
+  // a stock P1 from home: the Flasher's page first, and the question of which unit asked on it
+  await cdp('Page.navigate', { url: `${base}?device=p1stock&fromhome#home` });
+  await until("document.readyState === 'complete' && document.body.dataset.view === 'home' && !document.querySelector('#header-connect').hidden", 10000, 'home, a stock P1');
+  await js("document.querySelector('#header-connect').click()");
+  await until("document.querySelector('#unit-choice').open", 3000, 'which stock P1, from home');
+  if (!await js("location.hash === '#flasher' && document.body.dataset.view === 'flasher'")) fail.push('stock P1 from home: the unit is asked about before the Flasher is open');
+  await shot('p1-stock-choice-from-home');
   return fail;
 }
 

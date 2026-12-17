@@ -196,11 +196,11 @@ async function connect(picked = null) {
     // says. A unit with a stock install goes on from loading the recovery.
     const { vendorId, productId } = port.desktopUsb;
     const aio = getProfile(port.desktopUsb.profile);
+    openFlasher();
     const options = [...preparationsForLoader(vendorId, productId),
       { profile: aio, unit: null, ui: aio.meta.preparation.ui, recipe: true }];
     const i = await chooseOne('Which unit is this?',
-      'Every unit in its USB bootloader looks the same over USB. Choose the one that is connected: '
-      + 'it decides what is loaded into it and which fpvOS file goes on it.', options.map((c) => c.ui.name));
+      'Every unit in its USB bootloader looks the same over USB. Choose the one that is connected.', options.map((c) => c.ui.name));
     const choice = options[i];
     if (!choice) return;
     if (choice.recipe) await showRecipeUi({ profile: choice.profile, unit: null, ui: choice.ui });
@@ -213,10 +213,10 @@ async function connect(picked = null) {
   state.recoveryApp = null;
   const stock = isOurs(port) ? [] : preparationsForUsb(port.getInfo());
   if (stock.length) {
+    openFlasher();   // a stock unit's install is the Flasher's: its page first, then which unit
     // Several units share that stock port (every stock P1): the user says which.
     const choice = stock.length === 1 ? stock[0] : stock[await chooseOne('Which unit is this?',
-      'These units look the same over USB on their stock firmware. Choose the one that is connected: '
-      + 'it decides which recovery is loaded and which fpvOS file goes on it.', stock.map((c) => c.ui.name))];
+      'These units look the same over USB on their stock firmware. Choose the one that is connected.', stock.map((c) => c.ui.name))];
     if (choice) await beginPreparation(port, choice);
     return;
   }
@@ -1793,6 +1793,14 @@ function renderConfig({ deviceMode, onFpvos, goggle, about, updaterOnly, name })
 }
 
 // Connect from Configuration or the home page: a stock unit's install is the Flasher's
+// The Flasher's view, from wherever Connect was pressed (home): a stock unit
+// found there is asked about, and installed, on the Flasher's page.
+function openFlasher() {
+  if (view() === 'flasher') return;
+  history.replaceState(null, '', `${location.pathname}${location.search}#flasher`);
+  render();
+}
+
 async function connectHere(picked = null) {
   state.toFlasher = true;
   try { await connect(picked); } finally { state.toFlasher = false; }
