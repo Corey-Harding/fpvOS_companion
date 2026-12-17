@@ -31,6 +31,7 @@ const FAKE_APP = `(() => {
     calls.push(cmd);
     switch (cmd) {
       case 'serial_list': return [];
+      case 'usb_ready': return null;   // the page asks for USB access before the restart
       case 'usb_list': return [info];
       case 'driver_prepare': return { installed: false, present: true };
       case 'usb_open': return 1;
