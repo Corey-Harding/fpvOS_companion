@@ -5,7 +5,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 
-export const PUBLIC_ASSETS = new Set(['index.html', 'app.js', 'gist-catalog.js', 'flasher.js', 'firmware.js', 'prepare-support.js', 'hud-config.js', 'desktop-recipe.js', 'desktop-shim.js', 'recipes/p1-aio.js', 'recipes/p1-aio-recipe.js', 'recipes/p1-aio-loader.js',
+export const PUBLIC_ASSETS = new Set(['index.html', 'app.js', 'gist-catalog.js', 'install-flow.js', 'flasher.js', 'firmware.js', 'prepare-support.js', 'hud-config.js', 'desktop-recipe.js', 'desktop-shim.js', 'recipes/p1-aio.js', 'recipes/p1-aio-recipe.js', 'recipes/p1-aio-loader.js',
   'assets/p1-aio-installer/install.sh', 'assets/p1-aio-installer/proc-mtd.expected', 'assets/p1-aio-installer/README.txt', 'assets/p1-aio-installer/stock-2.1.2-gpt-primary.bin', 'assets/p1-aio-installer/gpt-tail.bin', 'assets/p1-aio-installer/stock-2.1.2-gpt-primary-updater.bin', 'assets/p1-aio-installer/gpt-tail-updater.bin', 'assets/p1-aio-installer/stock-2.1.2-gpt-backup-bank1.bin', 'assets/p1-aio-installer/gpt-head.bin',
   'devices/index.js', 'devices/common.js', 'devices/ascent-air.js', 'devices/ascent-vrx.js', 'devices/fpvos-ar9311.js', 'devices/fpvos-p1-air.js', 'devices/fpvos-p1-aio.js', 'devices/fpvos-p1-gnd.js', 'devices/fpvos-steadydigital.js', 'devices/fpvos-vrx-pro.js', 'devices/fpvos-bundle.js', 'devices/p1-root.js',
   'stages/ascent.js', 'stages/vrx-unlock.js', 'stages/fpvos.js', 'stages/ar9311-bootstrap.js', 'stages/p1-bootstrap.js', 'stages/p1-ssh-bootstrap.js', 'stages/location.js', 'stages/vrx-stock-restore.js', 'location.js', 'zones.js', 'lzo.js', 'transports/p1-hid.js', 'transports/ascent.js', 'transports/web-serial.js',

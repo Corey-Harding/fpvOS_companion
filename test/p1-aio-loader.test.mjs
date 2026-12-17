@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { crc32 } from '../checksum.js';
-import { loadAssets, tailFor } from '../recipes/p1-aio.js';
+import { loadAssets, tailFor, headFor } from '../recipes/p1-aio.js';
 import {
   unpacked, ramImages, startFromRam, backToStock, crashLog, textOf, fpvosToLoader, frame, AioLoader,
   CRASH_COMMAND, SAYS_CRASHING, SCRATCH,
@@ -82,7 +82,7 @@ test('stock\'s loader entry and fpvOS\'s crash are the Companion\'s commands', (
 });
 
 // ------------------------------------------------------ a U-Boot stand-in --
-function uboot({ flash }) {
+function uboot({ flash, lose = () => false }) {
   const ram = new Map();   // 4 KiB pages
   const page = (a) => { const p = a >>> 12; if (!ram.has(p)) ram.set(p, new Uint8Array(4096)); return ram.get(p); };
   const wr = (a, bytes) => { for (let i = 0; i < bytes.length; i++) page(a + i)[(a + i) & 4095] = bytes[i]; };
@@ -111,7 +111,7 @@ function uboot({ flash }) {
   };
   return {
     sent, wr,
-    async command(t) { assert.ok(t.length <= 15, t); exec(t); },
+    async command(t) { assert.ok(t.length <= 15, t); if (!lose(t)) exec(t); },
     async read(addr, size) { return rd(addr, size); },
     async poke(w) { wr(SCRATCH, Uint8Array.from(w)); },
     async load(name, addr, data) { wr(addr, data); },
@@ -141,6 +141,23 @@ test('back to stock from the loader erases fpvOS\'s record and nothing else', as
   assert.deepEqual(flash.subarray(0, 0x1ff0000), before.subarray(0, 0x1ff0000));
   // and again: nothing left to erase
   assert.match(await backToStock(u, { assets, wait: async () => {} }), /already starts stock/);
+});
+
+// A unit whose stock runs from bank 1: stock's record at the flash's end,
+// fpvOS's in the gpt partition. The erase's address is a variable the read of
+// the flash's end set last.
+test('back to stock on a bank-1 unit erases the gpt partition, and nothing when the address did not arrive', async () => {
+  const bank1 = () => { const f = new Uint8Array(0x2000000).fill(0xff); f.set(assets.tail1, 0x1ffb000); f.set(headFor(assets.tail1, assets), 0x90000); return f; };
+  const flash = bank1(), before = Uint8Array.from(flash);
+  let seen = 0;
+  const u = uboot({ flash, lose: (t) => t === 'set o 90000' && ++seen === 2 });   // the erase's own
+  await assert.rejects(backToStock(u, { assets, wait: async () => {} }), /did not take the erase's address.*Nothing was erased/);
+  assert.ok(!u.sent.some((c) => c.startsWith('sf erase')));
+  assert.deepEqual(flash, before);
+  const v = uboot({ flash });
+  assert.match(await backToStock(v, { assets, wait: async () => {} }), /boot record is erased/);
+  assert.deepEqual(v.sent.filter((c) => c.startsWith('sf erase')), ['sf erase 90000 10000']);
+  assert.deepEqual(flash.subarray(0x1ff0000), before.subarray(0x1ff0000));
 });
 
 test('a record that is not fpvOS\'s is never erased', async () => {

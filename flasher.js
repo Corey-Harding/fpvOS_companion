@@ -5,6 +5,7 @@ import { openFirmware } from './archive.js';
 import { md5hex } from './transports/ascent.js';
 import { formatBytes } from './devices/common.js';
 import { supportsAr9311Bootstrap } from './stages/ar9311-bootstrap.js';
+import { unitIssues } from './install-flow.js';
 
 export async function prepareFirmware(file, { profile = null, onProgress = () => {} } = {}) {
   const opened = await openFirmware(file, {
@@ -60,13 +61,15 @@ export function installResult({ model, release, secs, now, answers = () => true 
   return { ok: true, text: `Installed in ${secs} s. Your ${model} is restarting: ${tells ? `reconnect it to check that it runs fpvOS ${release}` : 'the goggle\'s INFO tab will say which firmware it runs'}.` };
 }
 
-export function evaluateSelection({ info = null, profile = null, image = null, selectedProfile = null, unlockOverride = null, developer = false } = {}) {
+// unit: the unit Connect was told this is (the stock install flow), for a bundle that says whose it is
+export function evaluateSelection({ info = null, profile = null, image = null, selectedProfile = null, unlockOverride = null, developer = false, unit = null } = {}) {
   const parsed = image?.parsed;
   const issues = [];
   if (image?.error) issues.push({ level: 'error', text: image.error });
   for (const text of image?.notes ?? []) issues.push({ level: 'info', text });
   for (const text of parsed?.errors ?? []) issues.push({ level: 'error', text });
   for (const text of parsed?.warnings ?? []) issues.push({ level: 'warn', text });
+  issues.push(...unitIssues({ parsed, catalog: image?.catalog, unit }));
   if (info && !profile) issues.push({ level: 'error', text: `This page cannot flash this device: it answered as ${info.name || info.firmware || 'an unknown device'}${info.hardware ? ` (${info.hardware})` : ''}.` });
   if (profile && selectedProfile && profile !== selectedProfile) issues.push({ level: 'error', text: `The selected profile (${selectedProfile.meta.name}) does not match the connected ${profile.meta.name}.` });
   const target = selectedProfile ?? profile;
@@ -101,7 +104,7 @@ export function evaluateSelection({ info = null, profile = null, image = null, s
 
 export async function flashFirmware(session, profile, image, { info, usbInfo, unlock = false,
   progress = () => {}, log = () => {}, signal, ...options } = {}) {
-  const plan = evaluateSelection({ info, profile, image, unlockOverride: unlock, developer: !!options.developer });
+  const plan = evaluateSelection({ info, profile, image, unlockOverride: unlock, developer: !!options.developer, unit: options.unit ?? null });
   if (!plan.canFlash || profileForDevice(info, usbInfo)?.meta !== profile?.meta) throw new Error('A validated image and matching connected hardware profile are required.');
   if (unlock && !plan.unlockAvailable) throw new Error('Preflash unlock is not supported for this connected hardware/firmware.');
   profile = plan.executionProfile;

@@ -87,7 +87,9 @@ export async function ASCENT_WAIT_INSTALL(ctx) {
       await sleep(ctx.profile.transport.timeouts.poll);
       s = parseUpgradeStatus((await ctx.session.request(CMD.UPGRADE_STATUS)).payload);
     } catch (e) {
-      if (e instanceof LinkLostError && percent >= 90) { ctx.report.log(`unit restarted at ${percent}%`, 'warn'); break; }
+      // stock restarts before it reports 100%: taken as the restart, and held to
+      // the unit coming back (VERIFY_INSTALLED_FIRMWARE), since a pulled cable looks the same
+      if (e instanceof LinkLostError && percent >= 90) { ctx.report.log(`unit went away at ${percent}%`, 'warn'); ctx.runtime.lostAt = percent; break; }
       throw e;
     }
     const now = `${s.percent}% status ${s.status} ${s.detail}`;
@@ -123,6 +125,12 @@ export async function ASCENT_RECONNECT(ctx) {
 
 export function VERIFY_INSTALLED_FIRMWARE(ctx) {
   const after = ctx.runtime.finalInfo;
+  // gone before it reported the end, and not back: nothing says the install
+  // finished (91-97% is still writing flash on a Lite), so nothing is claimed
+  if (!after && ctx.runtime.lostAt != null) {
+    throw new Error(`The unit went away at ${ctx.runtime.lostAt}% and did not come back, so the install could not be checked. `
+      + 'It may still be writing: leave it powered for 10 minutes, then unplug it and its power, plug it back in and press Connect to see what it runs.');
+  }
   if (after) {
     if (!ctx.profile.meta.identity.matches(after) || !ctx.profile.meta.identity.normalMatches(after, ctx.originalDevice)) {
       const identity = ({ name, hardware, serial }) => JSON.stringify({ name, hardware, serial });

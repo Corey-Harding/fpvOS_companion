@@ -163,6 +163,30 @@ test('flash: a lost data ack fails instead of sending the chunk twice', async ()
   await assert.rejects(simFlash({ dropReply: new Set([CMD.FILE_DATA]) }), /did not answer FILE_DATA/);
 });
 
+// A timer may fire a moment before its time (the clock stepping back does the
+// same): a command sent once still goes out once.
+test('a request sent once is never sent again, even when its wait ends early', async () => {
+  const profile = getProfile('ascent-air');
+  const { unit, session } = await openSimulatedDevice(profile, { dropReply: new Set([CMD.UPGRADE_STATUS]) }, () => {});
+  const now = Date.now;
+  let back = 0;
+  Date.now = () => now() - back;
+  try {
+    const sent = session.request(CMD.UPGRADE_STATUS, undefined, { retryMs: 0, timeoutMs: 80 });
+    setTimeout(() => { back = 60; }, 40);   // the clock steps back during the wait
+    await assert.rejects(sent, /did not answer UPGRADE_STATUS/);
+  } finally { Date.now = now; }
+  assert.equal(unit.received.filter((c) => c === CMD.UPGRADE_STATUS).length, 1);
+});
+
+test('flash: a unit that goes away at 90% and never comes back is not called installed', async () => {
+  await assert.rejects(simFlash({ installSteps: 10, goneAt: 90, reopenCapMs: 200 }), (e) => {
+    assert.match(e.message, /went away at 90% and did not come back.*leave it powered for 10 minutes/);
+    assert.equal(e.updateTriggered, true);
+    return true;
+  });
+});
+
 test('flash: md5 rejected by the unit', async () => {
   await assert.rejects(simFlash({ badMd5: true }), /rejected the file: md5 check fail/);
 });

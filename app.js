@@ -14,6 +14,7 @@ import {
   PROFILES, USB_FILTERS, CONNECT_FILTERS, getProfile, profileForUsb, profileForDevice, preparationsForUsb, preparationsForLoader, leftInUpdateMode,
 } from './devices/index.js';
 import { prepareFirmware, evaluateSelection, flashFirmware, installResult } from './flasher.js';
+import { releaseForUnit, ownFileFor, notTheRecovery } from './install-flow.js';
 import { formatBytes, fpvosNewer } from './devices/common.js';
 import { SEND_LOCATION, syncClock } from './stages/location.js';
 import { hostLocation } from './location.js';
@@ -310,8 +311,23 @@ async function openPort(port) {
 // closed is a new promise after every reopen, and a flash reopens on its own
 function watchLink(link) {
   link.closed.then(() => {
-    if (state.link === link && !state.busy) disconnected();
+    if (state.link !== link) return;
+    if (!state.busy) { disconnected(); return; }
+    // gone during a download or a recipe's step: said once the page is free
+    // (render). A flash expects its unit to leave, reopens, and arms this again.
+    if (state.operation === null) goneWhileBusy = link;
   });
+}
+let goneWhileBusy = null;
+// True when the unit left while the page was busy: it is no longer connected.
+function noticeGone() {
+  const gone = goneWhileBusy;
+  if (!gone || state.busy) return false;
+  goneWhileBusy = null;
+  if (state.link !== gone) return false;
+  log('the unit left USB while the page was busy', 'warn');
+  disconnected();
+  return true;
 }
 
 function disconnected() {
@@ -434,6 +450,7 @@ async function showRecipeUi(choice, port = null) {
   state.recipe = choice;
   state.prepChoice = choice;
   state.flow = null;
+  $('recipe-file').value = '';   // another unit's file is not this one's
   const steps = stepsOf(recipe);
   $('recipe-summary').textContent = `fpvOS on your ${choice.ui.name}, with this app`;
   $('recipe-intro').textContent = choice.ui.recipeIntro ?? '';
@@ -470,7 +487,7 @@ async function recipeStep(id, extra = {}) {
   const bar = $('recipe-progress');
   const fill = (frac) => { bar.firstElementChild.style.width = `${(frac * 100).toFixed(1)}%`; };
   const entry = releasesFor(choice.profile)[0] ?? null;
-  const own = $('recipe-file').files?.[0] ?? null;
+  const own = ownFileFor(entry, $('recipe-file').files?.[0]);   // as the flow's: only where its row shows
   const password = $('recipe-password').value;
   if (step.fwu && !entry && !own) { status('This page lists no fpvOS release for this unit: choose its .fwu file above.'); return; }
   if (step.password && !$('recipe-password-row').hidden && !password) { status(`Enter ${recipe.password.label.replace(/^./, (c) => c.toLowerCase())} first.`); return; }
@@ -589,9 +606,15 @@ function sshFor(choice, port, inLoader) {
 }
 
 function showFlow(choice, port, { inLoader = false } = {}) {
+  // the card's firmware choice starts over at this unit's latest release; a file
+  // chosen on another unit's card (or for a connected unit) is not this one's
+  const again = state.prepChoice?.profile === choice.profile && state.prepChoice?.unit === choice.unit;
+  if (!again) {
+    state.localFile = null; $('file').value = '';
+    if (state.image && !state.image.catalog) state.image = null;
+  }
+  if (!again || state.pick !== 'file') state.pick = '';
   state.prepChoice = choice;
-  // the card's firmware choice starts over at this unit's latest release
-  if (state.pick !== 'file') state.pick = '';
   state.flashed = null;
   state.recipe = null; state.recoveryApp = null;
   const steps = [...(sshFor(choice, port, inLoader) ? [SSH_STEP] : []), ...FLOW];
@@ -613,6 +636,12 @@ function setStep(id, patch) {
 // there is one per unit (a P1 ground unit), or the file chosen on the card.
 // A bundle per unit is taken only for the unit Connect was told it is: a
 // wrong unit's tree leaves it with no picture, so none is guessed.
+// The newest release's bundle for the unit this stock install is for, over the
+// whole catalog: where the newest release with a bundle per unit has none for
+// it, null. The card then chooses nothing by itself: an older release is the
+// user's to pick, not dug up in its place.
+const flowRelease = (choice) => releaseForUnit(((state.catalog || []).flatMap((r) => r.images
+  .filter((i) => i.devices?.includes(choice.profile.meta.id)).map((i) => ({ ...i, release: r.release })))), choice.unit);
 
 // A device for `id`'s step: in the app, the one that appears (no chooser); in
 // a browser, the one picked once the row's button is clicked.
@@ -649,6 +678,9 @@ async function runFlow() {
   f.entry = entry;
   if (!own && entry.test && !await askTest(entry, ui.name)) return;
   f.status = 'running'; f.result = null;
+  // a unit connected meanwhile (another, plugged in beside this one) is not the
+  // one this installs on: only the recovery this flow starts is taken
+  if (state.link) await disconnect();
   for (const s of f.steps) Object.assign(s, { state: 'todo', detail: '', frac: null, pick: null, hidden: false, label: [SSH_STEP, ...FLOW].find((x) => x.id === s.id).label });
   let at = f.steps[0].id;
   const ssh = sshFor(f.choice, f.port, f.inLoader);
@@ -804,6 +836,12 @@ async function connectRecovery(profile, ui) {
     }
     await sleep(500);
   }
+  // what answered must be this unit's recovery: another unit that connected
+  // first (plugged in beside it, running fpvOS) would get the install instead.
+  // The recovery never says normal or bridge mode; after a failed try it may
+  // say that failure, so only those two are refused.
+  const other = notTheRecovery({ want: profile, got: state.profile, info: state.info, name: ui.name });
+  if (other) throw new Error(other);
   setStep('connect', { pick: null });
 }
 
@@ -1324,6 +1362,13 @@ async function go({ confirmed = false } = {}) {
     state.downloading = false;
     render();
   }
+  // unplugged meanwhile (render saw it): nothing is sent to whatever is plugged in next
+  if (!state.session) {
+    state.flashed = { ok: false, text: 'The unit was unplugged during the download: nothing was sent to it. Plug it back in, press Connect and start again.' };
+    setProgress({ stage: 'failed', frac: null, text: 'Failed' });
+    render();
+    return;
+  }
   await loadFile(file, entry);
   if (state.image?.catalog === entry && state.pick === entry.key && canFlash()) await flash({ confirmed });
 }
@@ -1339,8 +1384,10 @@ function developerPage() { return new URLSearchParams(location.search).has('dev'
 
 function selection() {
   return state.operation?.plan ?? evaluateSelection({ info: state.info, profile: state.profile, image: state.image,
-    unlockOverride: state.unlockOverride, developer: developerPage() });
+    unlockOverride: state.unlockOverride, developer: developerPage(), unit: flowUnit() });
 }
+// the unit the stock install flow was told this is: a bundle for another is refused
+const flowUnit = () => (state.flow?.status === 'running' ? state.flow.choice.unit ?? null : null);
 
 // ------------------------------------------------------------------ flash --
 
@@ -1381,7 +1428,7 @@ async function flash({ confirmed = false } = {}) {
   try {
     const after = await flashFirmware(session, profile, img, {
       info, usbInfo: state.link.port.getInfo(),
-      unlock, developer: developerPage(),
+      unlock, developer: developerPage(), unit: flowUnit(),
       progress, log, signal: abort.signal,
     });
     const secs = Math.round((Date.now() - t0) / 1000);
@@ -2125,6 +2172,7 @@ function chooseOne(title, text, options) {
 let lookedAtStart = false;
 
 function render() {
+  if (noticeGone()) return;   // it rendered
   renderDevices();
   // Configuration and the Gallery are the connected unit's: never open without
   // one, and closed by Disconnect (home instead), once the start's auto-connect is done
@@ -2216,7 +2264,8 @@ function render() {
   askUnit(releases);
   // a bundle per unit is chosen for the user only once the user said which unit
   // it is (askUnit, or the unit a stock install is for)
-  if (!state.pick && releases.length && (!releases[0].unit || state.unitId || ready)) state.pick = releases[0].key;
+  if (!state.pick && releases.length && (ready ? flowRelease(state.flow.choice)?.release === releases[0].release
+    : !releases[0].unit || state.unitId)) state.pick = releases[0].key;
   if (!state.pick && state.localFile) state.pick = 'file';
   const options = [...releases.map((e) => [e.key,
     `fpvOS ${e.release}${e.unitName ? ` · ${e.unitName}` : ''}${e.test ? ' · test image' : e.release === releases[0].release ? ' · latest' : ''}`]),
@@ -2349,6 +2398,7 @@ function render() {
   }
   const flow = state.flow;
   $('hint').textContent = ready ? [!state.pick ? (state.catalog === undefined ? 'Looking for fpvOS releases…'
+      : releases.length ? 'The newest fpvOS release has no build for this unit: choose an older one from the list, or a file.'
       : 'This page has no fpvOS release for this unit yet: choose a file.') : '', flow.choice.ui.confirm ?? '',
     // (in a browser: how the install asks for the unit; the app finds it by itself)
     desktopApp() ? '' : 'When the unit comes back as a new USB device, your browser asks you to select it: its step shows a button.']

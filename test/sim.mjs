@@ -143,6 +143,8 @@ export class SimUnit {
           i32(0, this.rollbackRejected ? 0 : this.opts.installPercent ?? this.status); i32(4, this.rollbackRejected ? -6 : this.opts.installStatus ?? 0);
           str(8, this.opts.installDetail ?? (this.status >= 100 ? 'SUCCESS' : 'WRITING'));
         }));
+        // goneAt: its cable pulled at that percent, never back
+        if (this.opts.goneAt && this.status >= this.opts.goneAt) { this.present = false; setTimeout(() => this.link?.lost(), 5); return undefined; }
         if (this.status >= 100 && !this.rollbackRejected && !(this.opts.installStatus < 0)) {
           if (this.opts.installFirmware) this.opts.firmware = this.file.path.slice(this.file.path.lastIndexOf('/') + 1).replace(/\.img$/, '');
           setTimeout(() => this.reboot('normal'), 20);
@@ -217,7 +219,7 @@ export class SimLink {
 
   async reopen({ timeoutMs = 5000 } = {}) {
     await this.close();
-    const deadline = Date.now() + timeoutMs;
+    const deadline = Date.now() + Math.min(timeoutMs, this.unit.opts.reopenCapMs ?? Infinity);
     while (Date.now() < deadline) {
       try { return await this.open(); } catch { await sleep(10); }
     }

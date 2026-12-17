@@ -318,6 +318,14 @@
   // The Flasher Companion app's hand-off: the unit leaves its stock port and
   // its fpvOS installer comes up on fpvOS's USB id, a port this page was
   // allowed before (the app holds it; the page must leave it alone).
+  // The cable pulled: the unit gone, and not back.
+  fake.unplug = () => {
+    const old = device;
+    old.present = false;
+    old.port.lose();
+    granted = granted.filter((p) => p !== old.port);
+    fire('disconnect', old.port);
+  };
   fake.installerUp = () => {
     const old = device;
     old.present = false;

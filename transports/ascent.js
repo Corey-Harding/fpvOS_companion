@@ -391,7 +391,9 @@ export class Session {
           }
           return f;
         }
-        if (Date.now() >= deadline) throw new TimeoutError(`The unit did not answer ${cmdName(cmd)}.`);
+        // sent once (retryMs 0) is never sent again, whatever the clock says: a timer may
+        // fire a moment early, and a second FILE_END or data chunk is not this page's to risk
+        if (retryMs <= 0 || Date.now() >= deadline) throw new TimeoutError(`The unit did not answer ${cmdName(cmd)}.`);
       }
     } finally {
       waiter.cancel();

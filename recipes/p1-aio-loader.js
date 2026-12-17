@@ -348,6 +348,13 @@ async function crcAt(u, v, len) {
   return be32(await u.read(SCRATCH, 4));
 }
 
+// A variable's value, as U-Boot holds it: a "set" that was lost leaves the old one.
+async function valueOf(u, v) {
+  await u.poke([0xee, 0xee, 0xee, 0xee]);
+  await u.command(`mw ${h(SCRATCH)} $${v}`);
+  return le32(await u.read(SCRATCH, 4));
+}
+
 async function checked(u, cmd, what, log) {
   log(`U-Boot: ${what}`);
   await u.command(cmd);
@@ -503,6 +510,12 @@ export async function backToStock(u, { assets, check = false, log = () => {}, wa
   if (check) return 'The AIO has fpvOS\'s boot record: it starts fpvOS. Nothing was erased.';
   log(`erasing ${what} (0x${h(off)}, 0x${h(AREA_LEN)})`);
   await run(u, [`set o ${h(off)}`, `set l ${h(AREA_LEN)}`]);
+  // $o still holds the last area read (the end of the flash) if its "set" was
+  // lost: the erase would then take the other record, stock's. Read both back.
+  const [o, l] = [await valueOf(u, 'o'), await valueOf(u, 'l')];
+  if (o !== off || l !== AREA_LEN) {
+    throw new Error(`U-Boot did not take the erase's address (it holds 0x${h(o)}, 0x${h(l)}; 0x${h(off)}, 0x${h(AREA_LEN)} expected). Nothing was erased. Run it again.`);
+  }
   await u.command('sf erase $o $l');
   await wait(3000);
   rc = await status(u);

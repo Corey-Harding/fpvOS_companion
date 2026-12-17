@@ -340,6 +340,54 @@ async function pickedPortBusy() {
   return fail;
 }
 
+// The cable pulled while the release downloads: the page says so when the
+// download ends, sends nothing, and is no longer connected to a unit that is gone.
+async function unpluggedDuringDownload() {
+  console.log('--- firmware choice: unplugged during the download');
+  const fail = [];
+  await connectedPage();
+  await until("document.querySelector('#flash').textContent === 'Install fpvOS test-new'", 5000, 'latest release selected');
+  await js(`(() => { const f = window.fetch; window.__hold = new Promise((r) => { window.__release = r; });
+    window.fetch = async (...a) => { const u = String(a[0] && a[0].url ? a[0].url : a[0]); if (u.includes('firmware/') && !u.includes('catalog')) await window.__hold; return f(...a); }; })()`);
+  await js("document.querySelector('#flash').click()");
+  await until("document.querySelector('#flash').textContent === 'Downloading…'", 5000, 'download started');
+  await js('window.__fake.unplug()');
+  await new Promise((r) => setTimeout(r, 300));
+  await js('window.__release()');
+  await until("!document.querySelector('#result').hidden", 10000, 'download ended');
+  const r = await js(`({ text: document.querySelector('#result').textContent, ok: document.querySelector('#result').dataset.ok,
+    plug: document.querySelector('#header-connect').title, ask: document.querySelector('#ask').open })`);
+  if (!/unplugged during the download: nothing was sent/.test(r.text) || r.ok !== 'false') fail.push(`unplugged during the download: ${r.text}`);
+  if (r.plug !== 'Connect') fail.push(`unplugged during the download: still shown as connected (${r.plug})`);
+  if (r.ask) fail.push('unplugged during the download: the install was still offered');
+  return fail;
+}
+
+// The unit card's own file is another unit's no longer: a card opened for the
+// next unit starts at its latest release.
+async function flowFileNotCarriedOver() {
+  console.log('--- unit card: a file chosen for one unit is not the next unit\'s');
+  const fail = [];
+  await cdp('Page.navigate', { url: `${base}?device=p1stock&carried` });
+  await until("document.readyState === 'complete' && !document.querySelector('#header-connect').hidden", 10000, 'stock page');
+  await js("document.querySelector('#header-connect').click()");
+  await until("document.querySelector('#unit-choice').open", 3000, 'which stock P1');
+  await js("document.querySelector('#unit-choice-options button').click()");
+  await until("!document.querySelector('#flow-list').hidden", 3000, 'install card');
+  const { root: doc } = await cdp('DOM.getDocument');
+  const { nodeId } = await cdp('DOM.querySelector', { nodeId: doc.nodeId, selector: '#file' });
+  await cdp('DOM.setFileInputFiles', { nodeId, files: [p1Fwu] });
+  await until("document.querySelector('#release').value === 'file'", 3000, 'the file chosen on the card');
+  await js("document.querySelector('#flow-exit').click(); document.querySelector('#header-connect').click()");
+  await until("document.querySelector('#unit-choice').open", 3000, 'which stock P1 (again)');
+  await js("[...document.querySelectorAll('#unit-choice-options button')].find((b) => /P1 HD VRX/.test(b.textContent)).click()");
+  await until("!document.querySelector('#flow-list').hidden", 3000, 'ground unit card');
+  const now = await js("document.querySelector('#release').value");
+  if (now === 'file') fail.push('the earlier unit\'s file is still chosen on the next unit\'s card');
+  if (await js("[...document.querySelector('#release').options].some((o) => o.value === 'file')")) fail.push('the earlier unit\'s file is still offered on the next unit\'s card');
+  return fail;
+}
+
 // A release installed, and the unit back answering as stock: no "runs fpvOS".
 // The test releases are named like none with fpvOS's own updater (which would
 // say its device mode), so no telling either way: no failure claimed.
@@ -1355,6 +1403,7 @@ try {
   } else {
   await p1PreparationControls();
   failures.push(...await p1StockDetection());
+  failures.push(...await flowFileNotCarriedOver());
   failures.push(...await steadyDigitalStockDetection());
   failures.push(...await preparationBlockedOffLinux(LINUX_UA));
   failures.push(...await p1AioStock(LINUX_UA));
@@ -1393,6 +1442,7 @@ try {
   failures.push(...await catalogInstall());
   failures.push(...await vrxProCard());
   failures.push(...await unitChoice());
+  failures.push(...await unpluggedDuringDownload());
   failures.push(...await catalogInstallStillStock());
   failures.push(...await testBuilds());
   failures.push(...await deviceModes());
