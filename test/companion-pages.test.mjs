@@ -6,7 +6,7 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync } from 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { plan, write } from '../tools/companion-pages.mjs';
-import { RECOVERY_APP_RELEASE } from '../prepare-support.js';
+import { DESKTOP_APP_RELEASE } from '../prepare-support.js';
 
 const BASE = 'https://gehee.github.io/fpvOS_flasher/';
 
@@ -75,10 +75,10 @@ test('no release, no file; odd names refused', () => {
 });
 
 test("this commit's release is one the tool takes, or the fpvOS Companion app's, which the workflow skips", () => {
-  if (/^desktop-v/.test(RECOVERY_APP_RELEASE)) {
+  if (/^desktop-v/.test(DESKTOP_APP_RELEASE)) {
     // pages.yml's named() passes on flasher-companion-v* names only
-    assert.throws(() => plan(BASE, [{ dir: 'preview1', release: RECOVERY_APP_RELEASE, how: 'named' }]), /bad Companion release/);
-  } else if (RECOVERY_APP_RELEASE) {
-    assert.equal(plan(BASE, [{ dir: 'preview1', release: RECOVERY_APP_RELEASE, how: 'named' }]).length, 1);
+    assert.throws(() => plan(BASE, [{ dir: 'preview1', release: DESKTOP_APP_RELEASE, how: 'named' }]), /bad Companion release/);
+  } else if (DESKTOP_APP_RELEASE) {
+    assert.equal(plan(BASE, [{ dir: 'preview1', release: DESKTOP_APP_RELEASE, how: 'named' }]).length, 1);
   }
 });

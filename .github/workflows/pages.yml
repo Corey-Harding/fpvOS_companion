@@ -141,8 +141,8 @@ jobs:
         # companion/<release>.json for each page's Flasher Companion release:
         # the page's firmware/catalog.json with the page added. The app reads
         # its own release's at start (fpvOS_flasher_companion src/page.rs), so
-        # the page whose commit names a release (RECOVERY_APP_RELEASE in
-        # prepare-support.js) owns that build: moving the tag moves the app.
+        # the page whose commit names a release (DESKTOP_APP_RELEASE in
+        # prepare-support.js, RECOVERY_APP_RELEASE before 2026-12-16) owns that build: moving the tag moves the app.
         # The live page names none and links the latest release, which it owns
         # unless another page names it; two pages naming one release fail here.
         # The live commit's tool writes them (this commit's if it has none).
@@ -156,7 +156,7 @@ jobs:
             # that names a desktop-v* release downloads the fpvOS Flasher app,
             # which needs no companion/ file)
             git show "$1:prepare-support.js" 2>/dev/null |
-              sed -n "s/^export const RECOVERY_APP_RELEASE = '\([^']*\)'.*/\1/p" | grep '^flasher-companion-v' | head -1 || true
+              sed -nE "s/^export const (DESKTOP|RECOVERY)_APP_RELEASE = '([^']*)'.*/\2/p" | grep '^flasher-companion-v' | head -1 || true
           }
           rel=$(named refs/tags/live)
           if [ -n "$rel" ]; then

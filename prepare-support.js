@@ -40,14 +40,14 @@ export function browserPrepareSupport(userAgent = '', app = desktop()) {
 // .github/workflows/desktop.yml publishes it as the assets of a desktop-v<version>
 // release, under the file names below. The page names the release it was made
 // with, so the download never runs ahead of the page it opens.
-export const RECOVERY_APP_RELEASE = 'desktop-v1.2.5-preview';
+export const DESKTOP_APP_RELEASE = 'desktop-v1.2.5-preview';
 // Served from localhost (e.g. local testing over an SSH tunnel), take the apps
 // from ./recovery-app/ beside the page instead, so the download works without a
 // published release.
 const RECOVERY_APP_BASE =
   (typeof location !== 'undefined' && /^(localhost|127\.0\.0\.1|::1)$/.test(location.hostname))
     ? 'recovery-app'
-    : `https://github.com/gehee/fpvOS_companion/releases/download/${RECOVERY_APP_RELEASE}`;
+    : `https://github.com/gehee/fpvOS_companion/releases/download/${DESKTOP_APP_RELEASE}`;
 
 export function recoveryAppUrl(file) {
   return `${RECOVERY_APP_BASE}/${file}`;

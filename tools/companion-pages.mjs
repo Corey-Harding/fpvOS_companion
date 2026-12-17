@@ -10,7 +10,7 @@
 //   node tools/companion-pages.mjs SITE_DIR BASE_URL ENTRY...
 // ENTRY is DIR:RELEASE:HOW, DIR the page's folder in SITE_DIR ('.' for the
 // live page), RELEASE its Companion release tag (empty: none), HOW 'named'
-// (the commit's RECOVERY_APP_RELEASE) or 'latest' (the live page, which names
+// (the commit's DESKTOP_APP_RELEASE) or 'latest' (the live page, which names
 // none and links the latest release). A release named by two pages is an
 // error: the app can belong to one page only. A page's name beats the live
 // page's 'latest'.
