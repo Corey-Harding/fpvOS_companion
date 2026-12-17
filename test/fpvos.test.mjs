@@ -11,7 +11,7 @@ import { parseP1GndBundle, FPVOS_P1_GND } from '../devices/fpvos-p1-gnd.js';
 import { fpvosCommit, p1RootIssues } from '../devices/p1-root.js';
 import { FPVOS_P1_AIO, parseP1AioBundle } from '../devices/fpvos-p1-aio.js';
 import { WebSerialLink } from '../transports/web-serial.js';
-import { FPVOS_REBOOT_VERIFY } from '../stages/fpvos.js';
+import { FPVOS_REBOOT_VERIFY, FPVOS_INSTALL } from '../stages/fpvos.js';
 import { FPVOS_STEADYDIGITAL, parseFpvosBundle as parseSteadyDigitalBundle } from '../devices/fpvos-steadydigital.js';
 
 const sha = (b) => createHash('sha256').update(b).digest('hex');
@@ -429,4 +429,31 @@ test('after the restart the reconnect waits 10 s for each port to answer', async
       deviceInfo: async (o) => { asked.push(o.timeoutMs); return { name: 'x' }; } } };
   await assert.rejects(FPVOS_REBOOT_VERIFY(ctx));
   assert.equal(asked[0], 10000);
+});
+
+test('fpvOS install: a status not answered is asked for again; a unit silent for a minute is given up on', async (t) => {
+  const status = (percent, state) => { const p = new Uint8Array(72); const v = new DataView(p.buffer); v.setInt32(0, percent, true); v.setInt32(4, state, true); return { crcOk: true, payload: p }; };
+  const run = (answers) => {
+    const asked = [], logs = [];
+    const ctx = { profile: { transport: { timeouts: { install: 600000, poll: 0 } } }, runtime: {}, step() {}, report: { log: (m) => logs.push(m) },
+      session: { request: async (cmd, payload, options) => { asked.push(options ?? null); const a = answers.shift(); if (a instanceof Error) throw a; return a; } } };
+    return { ctx, asked, logs };
+  };
+  // writing, one reply lost, then done: the install goes on to its end
+  const late = run([status(40, 3), new TimeoutError('The unit did not answer UPGRADE_STATUS.'), status(100, 4)]);
+  await FPVOS_INSTALL(late.ctx);
+  assert.equal(late.ctx.runtime.installComplete, true);
+  assert.equal(late.asked.length, 3);
+  // the status question is resent like any other that changes nothing (never retryMs 0)
+  assert.ok(late.asked.every((o) => !o || o.retryMs !== 0));
+  assert.match(late.logs.join('|'), /asking again/);
+  // another error is not waited through
+  const lost = run([status(40, 3), new Error('Writing to the unit failed')]);
+  await assert.rejects(FPVOS_INSTALL(lost.ctx), /Writing to the unit failed/);
+  // silent for a minute: given up on
+  t.mock.timers.enable({ apis: ['Date'], now: 0 });
+  const silent = run([status(40, 3)]);
+  silent.ctx.session.request = async () => { if (silent.asked.push(1) === 1) return status(40, 3); t.mock.timers.tick(8000); throw new TimeoutError('The unit did not answer UPGRADE_STATUS.'); };
+  await assert.rejects(FPVOS_INSTALL(silent.ctx), TimeoutError);
+  assert.ok(silent.asked.length >= 8 && silent.asked.length <= 10, `${silent.asked.length} tries`);
 });

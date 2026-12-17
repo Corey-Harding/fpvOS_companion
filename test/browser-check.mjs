@@ -548,6 +548,76 @@ async function unitChoice() {
   const all = await listed();
   if (!all.startsWith('=Choose the firmware for your unit|test-units/goggles=') || !all.includes('test-units/vrx=')) fail.push(`closed unanswered: ${all}`);
   if (await js("document.querySelector('#unit-choice').open")) fail.push('asked again in the same connection');
+  // unplugged, another ground unit connected, the question closed unanswered:
+  // the first unit's bundle is not left chosen for it
+  await connectedPage('?device=p1gnd&next');
+  await until("document.querySelector('#unit-choice').open", 5000, 'which ground unit, before the next');
+  await js("[...document.querySelectorAll('#unit-choice-options button')].find((b) => /P1 HD VRX/.test(b.textContent)).click()");
+  await until("document.querySelector('#release').value === 'test-units/vrx'", 3000, 'the VRX\'s image picked (next)');
+  await js("document.querySelector('#header-connect').click()");
+  await until("document.querySelector('#header-connect').title === 'Connect'", 3000, 'disconnected');
+  await js("document.querySelector('#header-connect').click()");
+  await until("document.querySelector('#unit-choice').open", 5000, 'which ground unit, the next one');
+  await js("document.querySelector('#unit-choice').close('cancel')");
+  await until("!document.querySelector('#unit-choice').open", 2000, 'closed (next unit)');
+  await new Promise((r) => setTimeout(r, 300));
+  const carried = await js("({ value: document.querySelector('#release').value, text: document.querySelector('#flash').textContent })");
+  if (carried.value !== '' || /P1 HD VRX/.test(carried.text)) fail.push(`the unit before's bundle is still chosen for the next unit: ${JSON.stringify(carried)}`);
+  // the unit said to be a P1 HD VRX: a file whose device tree is the goggles' is refused
+  await connectedPage('?device=p1gnd&file');
+  await until("document.querySelector('#unit-choice').open", 5000, 'which ground unit, for a file');
+  await js("[...document.querySelectorAll('#unit-choice-options button')].find((b) => /P1 HD VRX/.test(b.textContent)).click()");
+  await until("document.querySelector('#release').value === 'test-units/vrx'", 3000, 'the VRX\'s image picked (file)');
+  await chooseFile(gogglesFwu);
+  await until("/not for this unit/.test(document.querySelector('#checks').textContent)", 10000, 'the goggles\' file refused on a P1 HD VRX').catch(async (e) => fail.push(`${e.message.split(';')[0]}: ${await js("document.querySelector('#checks').textContent")}`));
+  if (!await js("document.querySelector('#flash').disabled")) fail.push('a goggles file can be installed on a unit said to be a P1 HD VRX');
+  return fail;
+}
+
+// A stock unit's card waiting for its Install: another unit plugged in beside
+// it (one this page was allowed before) is not connected under the card.
+async function stockCardKept() {
+  console.log('--- install card: another unit plugged in does not connect under it');
+  const fail = [];
+  await stockCard('?device=p1stock&kept', 'BETAFPV P1 Air');
+  const before = await js("({ opens: window.__fake.opens ?? 0, flash: document.querySelector('#flash').textContent })");
+  await js('window.__fake.another()');
+  await new Promise((r) => setTimeout(r, 1500));
+  const after = await js("({ opens: window.__fake.opens ?? 0, flash: document.querySelector('#flash').textContent, plug: document.querySelector('#header-connect').title, list: !document.querySelector('#flow-list').hidden })");
+  if (after.opens !== before.opens || after.plug !== 'Connect') fail.push(`another unit was connected under a ready stock card: ${JSON.stringify(after)}`);
+  if (after.flash !== before.flash || !after.list) fail.push(`the stock card changed: ${JSON.stringify(before)} -> ${JSON.stringify(after)}`);
+  return fail;
+}
+
+// Questions share one dialog: a second one asked while the first is open waits
+// for it (it used to write over it, and one click answered both). And the
+// temperature read again under an install's question leaves its Install working.
+async function oneQuestion() {
+  console.log('--- one question at a time; an install confirmed across a temperature reading');
+  const fail = [];
+  await connectedPage('?airFpvos=2026.11.beta1%2Bg304b4c79');
+  await js("document.querySelector('#stock-switch').click()");
+  await until("document.querySelector('#ask').open", 3000, 'stock question');
+  await js("document.querySelector('#mode-bridge').click()");
+  await new Promise((r) => setTimeout(r, 400));
+  const first = await js("document.querySelector('#ask-title').textContent");
+  if (first !== 'Switch to stock firmware?') fail.push(`a second question wrote over the open one: ${first}`);
+  await js("document.querySelector('#ask-cancel').click()");
+  await until("document.querySelector('#ask').open && /^Switch to bridge mode/.test(document.querySelector('#ask-title').textContent)", 3000, 'the second question, once the first was answered')
+    .catch((e) => fail.push(e.message.split(';')[0]));
+  await js("document.querySelector('#ask').open && document.querySelector('#ask-cancel').click()");
+
+  await connectedPage('?device=p1&p1Temp=53');
+  await chooseFile(p1Fwu);
+  await until("!document.querySelector('#flash').disabled", 10000, 'P1 file ready');
+  await js("document.querySelector('#flash').click()");
+  await until("document.querySelector('#ask').open", 3000, 'install question');
+  await js('window.__fake.temp = 61');
+  await new Promise((r) => setTimeout(r, 12000));   // a temperature reading comes every 10 s
+  await js("document.querySelector('#ask-ok').click()");
+  await until("!document.querySelector('#progress').hidden || !document.querySelector('#result').hidden", 5000, 'the install starts once confirmed')
+    .catch(() => fail.push('Install confirmed after a temperature reading did nothing'));
+  await until("!document.querySelector('#result').hidden", 120000, 'install finished (one question)').catch((e) => fail.push(e.message.split(';')[0]));
   return fail;
 }
 
@@ -877,6 +947,45 @@ async function receiverServer({ noCard = false } = {}) {
     close: () => { server.closeAllConnections(); server.close(); } };
 }
 
+// The Gallery's list across a delete and another unit: the recordings left
+// after a delete still get their length and format read; a unit unplugged and
+// another plugged in, its card is read anew (not the list of the one before).
+async function galleryUnits() {
+  console.log('--- Companion: Gallery, the list after a delete, and another unit\'s card');
+  const fail = [];
+  const HEVC = 'fpvOS_20261214_143000.mp4', AVC = 'fpvOS_20261214_150000.mp4', OTHER = 'fpvOS_20270102_090000.mp4';
+  const rx = await receiverServer();
+  try {
+    await cdp('Page.navigate', { url: `${base}?dvrHost=${encodeURIComponent(rx.host)}&device=fpvos#home` });
+    await until("document.readyState === 'complete' && !document.querySelector('#go-gallery').hidden", 10000, 'page (gallery units)');
+    await js("document.querySelector('#go-gallery').click()");
+    // deleted as soon as the list is there, before the others' details are read
+    await until("document.querySelectorAll('.dvr-card').length === 5", 10000, 'the receiver\'s list');
+    await js(`import('/export/export-view.js').then((m) => { m.deleteByName(${JSON.stringify(rx.DEL1)}); })`);
+    await until("document.querySelector('#ask').open", 3000, 'delete question');
+    await js("document.querySelector('#ask-ok').click()");
+    await until(`!document.querySelector('.dvr-card[data-name="${rx.DEL1}"]')`, 5000, 'deleted');
+    await until("/1080p60 H.265/.test(document.querySelector('#export-list').textContent) && /720p60 H.264/.test(document.querySelector('#export-list').textContent)", 10000,
+      'the recordings left after a delete have their format').catch((e) => fail.push(`${e.message.split(';')[0]}: ${rx.seen.length} requests`));
+    // another unit: this one unplugged, the next one's card holds one other recording
+    await js("document.querySelector('#header-connect').click()");
+    await until("document.querySelector('#header-connect').title === 'Connect' && document.body.dataset.view !== 'gallery'", 5000, 'unplugged: out of the Gallery');
+    const one = rx.files.get(AVC);
+    rx.files.clear();
+    rx.files.set(OTHER, one);
+    await js("document.querySelector('#header-connect').click()");
+    await until("document.querySelector('#header-connect').title !== 'Connect' && !document.querySelector('#go-gallery').hidden", 10000, 'the next unit connected');
+    await js("location.hash = '#home'");
+    await until("document.body.dataset.view === 'home'", 3000, 'home');
+    await js("document.querySelector('#go-gallery').click()");
+    await until(`document.body.dataset.view === 'gallery' && !!document.querySelector('.dvr-card[data-name="${OTHER}"]')`, 10000, 'the next unit\'s card listed')
+      .catch((e) => fail.push(e.message.split(';')[0]));
+    const cards = await js("[...document.querySelectorAll('.dvr-card')].map((c) => c.dataset.name)");
+    if (cards.includes(HEVC) || cards.includes(AVC)) fail.push(`the unit before's recordings are still listed: ${cards.join(' ')}`);
+  } finally { rx.close(); }
+  return fail;
+}
+
 // DVR: the receiver's card over its USB network listed; one clicked, copied
 // with its progress, opened in the editor, trimmed to its middle second and
 // exported with its HUD (WebCodecs, the receiver's HUD in WebAssembly), read
@@ -947,8 +1056,10 @@ async function exportView() {
       if (!await js("document.querySelector('#export-go').disabled")) fail.push('Export: offered without a decoder');
     } else {
       if (await js("document.querySelector('#export-go').textContent") !== 'Export' || await js("document.querySelector('#export-go').title") !== 'Saves fpvOS_20261214_143000-hud-cut.mp4') fail.push('DVR: export button');
+      await js("window.__revoked = []; URL.revokeObjectURL = ((was) => (u) => { window.__revoked.push(u); was.call(URL, u); })(URL.revokeObjectURL)");
       const r = await dvr(readBack('await m.exportSelected()'));
       if (!r.ok || r.count !== 60 || r.width !== 1920 || r.us !== 1000000) fail.push(`Export, trimmed: ${JSON.stringify(r)}`);
+      const firstLink = await js("document.querySelector('a.export-save')?.href ?? ''");
       await shot('dvr-exported');
       // back to the list, the other one, without its HUD
       await js("document.querySelector('#dvr-back-list').click()");
@@ -958,6 +1069,8 @@ async function exportView() {
       await until("document.querySelectorAll('#export-codec button:not([hidden])').length > 0 && !document.querySelector('#export-go').disabled", 8000, '720p ready');
       const r2 = await dvr(readBack('await m.exportSelected()'));
       if (!r2.ok || r2.count !== 120 || r2.width !== 1280 || !/-copy\.mp4/.test(r2.message)) fail.push(`Export, no HUD: ${JSON.stringify(r2)}`);
+      // the export before is let go once there is a new one (each is a whole recording in memory)
+      if (!firstLink || !(await js('window.__revoked')).includes(firstLink)) fail.push(`Export: the earlier export's link is still held (${firstLink})`);
       await js("document.querySelector('#dvr-back-list').click()");
     }
     // deleting one: its trash, the confirmation (Cancel keeps it), then gone
@@ -1348,6 +1461,21 @@ p1Header.writeUInt32LE(1345409867, 12);
 p1Header.fill(0, 508); p1Header.writeUInt32LE(crc32(p1Header), 508);
 fs.writeFileSync(p1Fwu, Buffer.concat([p1Header, ...fwuParts]));
 
+// a P1 ground bundle whose device tree is the VR04 HD goggles'
+const gogglesFwu = path.join(out, 'fpvos-vr04-hd.fwu');
+{
+  const parts = [Buffer.from('kernel'), Buffer.from('tree betafpv,p1-goggle\0 end'), Buffer.from('root')];
+  const h = Buffer.from(fwuHeader);
+  h.writeUInt32LE(1345406788, 12);
+  h.writeUInt32LE(512 + parts.reduce((n, p) => n + p.length, 0), 16);
+  ['kernel.img', 'p1-gnd.dtb', 'rootfs.squashfs'].forEach((name, i) => {
+    const at = 96 + 104 * i; h.fill(0, at, at + 104); h.write(name, at);
+    h.writeUInt32LE(parts[i].length, at + 32); h.write(createHash('sha256').update(parts[i]).digest('hex'), at + 36);
+  });
+  h.fill(0, 508); h.writeUInt32LE(crc32(h), 508);
+  fs.writeFileSync(gogglesFwu, Buffer.concat([h, ...parts]));
+}
+
 // two published releases for the firmware choice: the synthetic air image
 const catalog = path.join(out, 'catalog.json');
 const published = (release) => ({ release, images: [{ devices: ['ascent-air'], file: `${release}/air.img`,
@@ -1401,7 +1529,7 @@ try {
   const LINUX_UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36';
   await cdp('Emulation.setUserAgentOverride', { userAgent: LINUX_UA });
   // ONLY=exportView,unifiedRecording runs those scenarios alone
-  const ONLY = { exportView, unifiedRecording, configuration };
+  const ONLY = { exportView, unifiedRecording, configuration, unitChoice, flowFileNotCarriedOver, oneQuestion, stockCardKept, galleryUnits };
   if (process.env.ONLY) {
     for (const n of process.env.ONLY.split(',')) {
       if (!ONLY[n]) throw new Error(`ONLY: no scenario ${n} (${Object.keys(ONLY).join(', ')})`);
@@ -1449,6 +1577,8 @@ try {
   failures.push(...await catalogInstall());
   failures.push(...await vrxProCard());
   failures.push(...await unitChoice());
+  failures.push(...await oneQuestion());
+  failures.push(...await stockCardKept());
   failures.push(...await unpluggedDuringDownload());
   failures.push(...await catalogInstallStillStock());
   failures.push(...await testBuilds());
@@ -1458,6 +1588,7 @@ try {
   failures.push(...await vrxProTools());
   failures.push(...await configuration());
   failures.push(...await exportView());
+  failures.push(...await galleryUnits());
   failures.push(...await unifiedRecording());
   failures.push(...await p1OnFpvos());
   failures.push(...await looks());

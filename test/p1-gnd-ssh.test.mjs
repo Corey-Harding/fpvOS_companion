@@ -92,6 +92,29 @@ test('staged: checked first (no input), then the installer, then the restart, ov
   assert.equal(app.calls[2].input, undefined);
 });
 
+test('the restart: a session dropped as stock goes down is the restart; a command that never reached stock is asked again, then said', async () => {
+  const STAGED = { exitStatus: 0, text: 'STOCK P1_GND_COMMON 2.1.4.rel\nCHECKED\nSTAGED\n' };
+  // dropbear drops the session as the unit goes down: that is the restart
+  let app = fakeApp([CHECK_OK, STAGED, new Error('ssh read: the connection was closed')]);
+  await stage(app);
+  assert.equal(app.calls.length, 3);
+  // the link gone once, there again: asked a second time
+  app = fakeApp([CHECK_OK, STAGED, new Error('no answer from 192.168.3.100:22'), { exitStatus: 0, text: '' }]);
+  await stage(app);
+  assert.equal(app.calls.length, 4);
+  assert.match(app.calls[3].command, /reboot/);
+  // never there again: said, and not as a refusal (the installer and its flag
+  // are on the unit, so no bootloader steps)
+  app = fakeApp([CHECK_OK, STAGED, new Error('no answer from 192.168.3.100:22'), new Error('RNDIS bulk read: no device'), new Error('the connection timed out')]);
+  await assert.rejects(stage(app), (e) => {
+    assert.ok(!(e instanceof SshRefused));
+    assert.equal(e.staged, true);
+    assert.match(e.message, /installer is on the unit, but stock could not be told to restart.*timed out/);
+    return true;
+  });
+  assert.equal(app.calls.length, 5);
+});
+
 test('every refusal is SshRefused (the bootloader steps instead), with stock\'s reason, and no restart', async () => {
   for (const [results, why] of [
     [[{ exitStatus: 3, text: 'STOCK P1_GND_COMMON 2.0.8.rel\nREFUSED: stock version not tested for this install: 2.0.8.rel' }], /^stock P1_GND_COMMON 2\.0\.8\.rel: stock version not tested/],

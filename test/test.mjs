@@ -60,6 +60,27 @@ test('parser: junk, split reads, back-to-back frames, bad length, bad crc', () =
   assert.equal(p2.push(Buffer.concat([a, b])).length, 2);
 });
 
+test('bytes that start as a frame and are not one do not hold the replies behind them', () => {
+  // "OTRA" from elsewhere with a length under the limit: 32 KiB that never come
+  const stray = new Uint8Array(36);
+  stray.set(Buffer.from('OTRA'));
+  new DataView(stray.buffer).setUint32(20, 0x8000, true);
+  const reply = (seq) => encodeFrame({ cmd: 116, seq, payload: new Uint8Array(72), type: 2 });
+  let clock = 1000;
+  const p = new FrameParser({ now: () => clock });
+  assert.deepEqual(p.push(Buffer.concat([stray, reply(1)])), []);   // may still be a frame coming in
+  clock += 500;
+  assert.deepEqual(p.push(reply(2)), []);
+  // its rest has not come: dropped at its start, and what was held is read
+  clock += 3000;
+  assert.deepEqual(p.push(reply(3)).map((f) => [f.seq, f.crcOk]), [[1, true], [2, true], [3, true]]);
+  // a real frame that comes in pieces within that time is not cut short
+  const whole = encodeFrame({ cmd: 60, seq: 4, payload: new Uint8Array(5000), type: 2 });
+  assert.deepEqual(p.push(whole.subarray(0, 100)), []);
+  clock += 2000;
+  assert.deepEqual(p.push(whole.subarray(100)).map((f) => [f.seq, f.crcOk, f.payload.length]), [[4, true, 5000]]);
+});
+
 test('file start payload layout', () => {
   const p = encodeFileStart({ md5hex: 'ab'.repeat(16), length: 1234, remotePath: '/tmp/pc/x.img', localPath: '/h/x.img' });
   assert.equal(p.length, 328);

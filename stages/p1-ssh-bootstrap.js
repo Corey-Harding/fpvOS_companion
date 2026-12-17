@@ -270,7 +270,7 @@ export async function stageP1Installer({ app, auth, assets, signal, status = () 
       } });
     } catch (e) {
       last = String(e?.message ?? e);
-      if (sentAll) throw new Error(`The connection to stock was lost once the installer was sent (${last}). Unplug the unit, plug it back in, wait 30 s, and install again.`);
+      if (sentAll) throw Object.assign(new Error(`The connection to stock was lost once the installer was sent (${last}). Unplug the unit, plug it back in, wait 30 s, and install again.`), { staged: true });
       if (loginRefused(last)) throw new SshRefused(`stock refused the root login (${last})`);
       await wait(3000);
     }
@@ -284,10 +284,20 @@ export async function stageP1Installer({ app, auth, assets, signal, status = () 
     throw new SshRefused(`staging failed and was undone (${/^FAILED: /.test(end) ? end.slice(8) : `exit status ${result.exitStatus}`})`);
   }
   // A reboot run in the foreground: dropbear drops the session as the unit
-  // goes down, or it hangs; either way the unit restarts.
+  // goes down, or it hangs; either way the unit restarts. Not so a command
+  // that never reached stock (the link gone since the staging): asked again,
+  // and said if it never gets there, since the installer and its flag are on
+  // the unit by now (no bootloader steps: it starts at stock's next start).
   status('Restarting stock into the fpvOS installer…');
-  await Promise.race([
-    app.ssh.exec({ link: link(remote), user: 'root', ...logins[login], command: 'sync; /sbin/reboot' }).catch(() => null),
-    wait(15000),
-  ]);
+  let why = '';
+  for (let i = 1; i <= TRIES; i++) {
+    const ran = await Promise.race([
+      app.ssh.exec({ link: link(remote), user: 'root', ...logins[login], command: 'sync; /sbin/reboot' }).then(() => '', (e) => String(e?.message ?? e)),
+      wait(15000).then(() => ''),
+    ]);
+    if (!notReached(ran)) return;
+    why = ran;
+    await wait(2000);
+  }
+  throw Object.assign(new Error(`The fpvOS installer is on the unit, but stock could not be told to restart into it (${why}).`), { staged: true });
 }

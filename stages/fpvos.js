@@ -74,10 +74,26 @@ export async function FPVOS_TRANSFER(ctx) {
     || ack.cursize !== ctx.image.bytes.length || ack.totalsize !== ctx.image.bytes.length) throw new Error(`fpvOS rejected bundle finalization: ${ack.detail || 'invalid ACK'}`);
 }
 
+export const QUIET_INSTALL_MS = 60000;
 export async function FPVOS_INSTALL(ctx) {
   const deadline = Date.now() + ctx.profile.transport.timeouts.install;
+  // A status asked for and not answered is asked for again (it changes nothing
+  // on the unit), and a unit silent while it writes is waited for: one late
+  // reply used to end the install as failed, with the unit left writing and
+  // never told to restart. Silent for a minute, it is given up on.
+  let quiet = 0;
   for (;;) {
-    const f = await ctx.session.request(CMD.UPGRADE_STATUS, undefined, { retryMs: 0 });
+    let f;
+    try {
+      f = await ctx.session.request(CMD.UPGRADE_STATUS);
+    } catch (e) {
+      if (!(e instanceof TimeoutError)) throw e;
+      quiet ||= Date.now();
+      if (Date.now() - quiet >= QUIET_INSTALL_MS || Date.now() >= deadline) throw e;
+      ctx.report.log('no installation status from the unit yet; asking again', 'warn');
+      continue;
+    }
+    quiet = 0;
     const s = parseUpgradeStatus(f.payload);
     if (!f.crcOk || f.payload.length !== 72 || !Number.isInteger(s.percent) || s.percent < 0 || s.percent > 100) throw new Error('Invalid fpvOS installation status.');
     if (s.status < 0) throw new Error(`fpvOS installation failed (${s.status}): ${s.detail}`);

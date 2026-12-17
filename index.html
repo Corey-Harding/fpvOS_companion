@@ -13,6 +13,9 @@
 // server for the page; when it names another release, load that one (once
 // per release, so a server that keeps answering differently cannot loop).
 // tools/version-site.py writes the revision; a checkout has none.
+// Never under work in progress: the answer can come once an install has
+// started (a slow link), and a reload then cut it short. It waits for the
+// page to be idle (app.js says: fpvosAtWork).
 (async () => {
   const mine = '%SITE_REVISION%';
   if (!/^[0-9a-f]{40}$/.test(mine)) return;
@@ -21,8 +24,12 @@
     const live = /releases\/([0-9a-f]{40})\/app\.js/.exec(page)?.[1];
     const key = 'fpvos-page-reloaded-for';
     if (!live || live === mine || sessionStorage.getItem(key) === live) return;
-    sessionStorage.setItem(key, live);
-    location.reload();
+    const reload = () => {
+      if (window.fpvosAtWork?.()) { setTimeout(reload, 2000); return; }
+      sessionStorage.setItem(key, live);
+      location.reload();
+    };
+    reload();
   } catch { /* offline: this copy it is */ }
 })();
 </script>

@@ -326,6 +326,15 @@
     granted = granted.filter((p) => p !== old.port);
     fire('disconnect', old.port);
   };
+  // Another unit plugged in beside the first: a port this page was allowed
+  // before, on fpvOS (the first stays as it is).
+  fake.another = () => {
+    const unit = new FakeUnit('normal');
+    unit.custom = true;
+    unit.stockP1 = false;
+    granted.push(unit.port);
+    fire('connect', unit.port);
+  };
   fake.installerUp = () => {
     const old = device;
     old.present = false;

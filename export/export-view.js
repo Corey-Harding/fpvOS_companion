@@ -452,9 +452,12 @@ function dialogAnswer(d) {
   });
 }
 
-function confirmIt(title, text, okLabel) {
+// (the page's own questions are asked in this dialog too, app.js: one at a
+// time, a second waits for the first to be answered)
+async function confirmIt(title, text, okLabel) {
   const d = document.getElementById('ask');
-  if (!d?.showModal) return Promise.resolve(window.confirm(text));
+  if (!d?.showModal) return window.confirm(text);
+  while (d.open) await dialogAnswer(d);
   $('ask-title').textContent = title;
   $('ask-text').textContent = text;
   $('ask-ok').textContent = okLabel;
@@ -466,7 +469,8 @@ function confirmIt(title, text, okLabel) {
 // Recordings deleted from the receiver's card, after one confirmation, one
 // after another; the first that fails stops it, saying why.
 async function deleteRecordings(list) {
-  if (state.deleting || state.copying || !list.length) return false;
+  // (not while the list is being read again: what it shows is about to change)
+  if (state.deleting || state.copying || state.listing || !list.length) return false;
   const total = list.reduce((n, r) => n + r.size, 0);
   const one = list.length === 1;
   const ok = await confirmIt(one ? 'Delete this recording?' : `Delete ${list.length} recordings?`,
@@ -494,6 +498,9 @@ async function deleteRecordings(list) {
     renderList();
   }
   state.deleting = false;
+  // the list is a new one after each delete: the recordings left are read on
+  // (their length and format), which the reading of the list before gave up
+  if (gone) readIndexes(state.recordings);
   if (!state.selected.size) state.selecting = false;
   note.textContent = failed ? (gone ? `${gone} deleted. ${failed}` : failed) : `${gone === 1 ? '1 recording' : `${gone} recordings`} deleted.`;
   note.dataset.state = failed ? 'failed' : '';
@@ -1063,7 +1070,9 @@ async function exportCurrent({ toMemory = false, decode = 'auto' } = {}) {
   }
   if (res.ok && res.blob) {
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(res.blob);
+    // one export held at a time: the one before is let go (a long recording each)
+    if (saveUrl) URL.revokeObjectURL(saveUrl);
+    saveUrl = a.href = URL.createObjectURL(res.blob);
     a.download = name;
     a.textContent = `Save ${name}`;
     a.className = 'export-save';
@@ -1164,12 +1173,34 @@ function init() {
   screen('list');
 }
 
+let saveUrl = null;   // the last export's link (exportCurrent)
+
+// The unit unplugged (app.js says so): what was listed from its card is not
+// the next unit's. Its recordings go from the list (copies made here stay),
+// and the card is read again when the Gallery next shows.
+let unitGone = false;
+window.addEventListener('fpvos-unit-gone', () => { unitGone = true; });
+function forgetReceiver() {
+  unitGone = false;
+  state.looked = false;
+  if (state.source !== 'receiver') return;
+  const kept = state.recordings.filter((r) => r.video);
+  for (const r of kept) r.remote = null;
+  state.selected.clear(); state.selecting = false; state.space = null;
+  if (kept.length) show(kept, 'receiver', 'Copied from the receiver');
+  else { state.recordings = []; state.source = null; state.sourceName = ''; state.current = null; renderList(); }
+}
+
+// (the page's own reload onto a newer release waits for these, index.html)
+window.fpvosGalleryAtWork = () => !!(state.exporting || state.copying || state.deleting);
+
 // Built when the view first shows (app.js shows and hides main > [data-view]);
 // coming back to it shows the list.
 let built = false;
 const shown = () => {
   if (root.hidden) return;
   if (!built) { built = true; init(); } else if (!state.exporting && !state.copying) screen('list');
+  if (unitGone && !state.exporting && !state.copying && !state.deleting && !state.listing) forgetReceiver();
   renderReceiver();
   if (!state.looked) listReceiver();
 };

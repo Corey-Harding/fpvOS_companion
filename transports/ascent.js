@@ -76,9 +76,17 @@ export function encodeFrame({ cmd, seq, retry = 0, payload = EMPTY, type = TYPE_
 // Splits a byte stream into frames. Bytes before a magic are skipped (and
 // counted), a header with an absurd length is skipped, and the CRC is checked
 // but a bad one only marks the frame: the PC tool does not check it at all.
+// Bytes that start as a frame and are not one (others' bytes on the port with
+// "OTRA" in them, a length under the limit) would hold every reply behind them
+// until that length came, which it never does: a frame whose rest has not come
+// after STALE_FRAME_MS is dropped at its start and what was held read again,
+// as fpvOS's own receiver does (3d56c61).
+export const STALE_FRAME_MS = 3000;
 export class FrameParser {
-  constructor({ maxPayload = MAX_REPLY } = {}) {
+  constructor({ maxPayload = MAX_REPLY, staleMs = STALE_FRAME_MS, now = () => Date.now() } = {}) {
     this.maxPayload = maxPayload;
+    this.staleMs = staleMs;
+    this.now = now;
     this.reset();
   }
 
@@ -89,6 +97,7 @@ export class FrameParser {
     // once it is all there (not copied again on every read: a long reply
     // comes in many USB reads)
     this.need = 0;
+    this.since = 0;
     this.pending = [];
     this.pendingLength = 0;
   }
@@ -97,10 +106,12 @@ export class FrameParser {
   get buffered() { return this.buf.length + this.pendingLength; }
 
   push(bytes) {
+    // the start of a frame that never came whole: its first byte is dropped
+    const stale = this.need > 0 && this.now() - this.since > this.staleMs;
     if (this.need) {
       this.pending.push(bytes);
       this.pendingLength += bytes.length;
-      if (this.buf.length + this.pendingLength < this.need) return [];
+      if (!stale && this.buf.length + this.pendingLength < this.need) return [];
     }
     const parts = this.need ? this.pending : [bytes];
     const b = new Uint8Array(this.buf.length + parts.reduce((n, p) => n + p.length, 0));
@@ -111,7 +122,8 @@ export class FrameParser {
     this.pending = [];
     this.pendingLength = 0;
     const frames = [];
-    let i = 0;
+    let i = stale ? 1 : 0;
+    this.skipped += i;
     for (;;) {
       const m = findMagic(b, i);
       if (m < 0) {
@@ -132,6 +144,7 @@ export class FrameParser {
       }
       if (b.length - i < HEADER_LEN + len) {
         this.need = HEADER_LEN + len;
+        this.since = this.now();
         break;
       }
       const head = b.slice(i, i + HEADER_LEN);

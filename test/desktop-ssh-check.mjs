@@ -48,6 +48,7 @@ const FAKE_APP = `(() => {
         const e = args.exec;
         execs.push({ command: e.command, user: e.user, secret: e.secret, password: e.password, remote: e.link?.remote, input: args.input ? blobs.get(args.input) : 0 });
         args.onEvent.onmessage?.({ hostKey: 'fake' });
+        if (/reboot/.test(e.command) && fake.reboot) throw fake.reboot;   // the link gone since the staging
         if (/reboot/.test(e.command)) { window.__ports = []; setTimeout(() => { window.__ports = [${JSON.stringify(FPVOS)}]; }, 300); return { exitStatus: 0, text: '' }; }
         // the check (no input), then the staging (the installer as input);
         // a P1 Air answers at its first address (2.x: .99), as a ground unit at .100
@@ -161,6 +162,16 @@ try {
   await until(`!document.querySelector('#flash').disabled`, 3000, 'Windows Install ready (no network)'); await click('#flash');
   await until(`/Not used: stock's USB network \\(1D6B:0101\\) is not on USB/.test(document.querySelector('#flow-list li .detail').textContent)`, 10000, 'no network on Windows: not used');
   check((await js('window.__execs')).length === 0, 'SSH tried without the USB network');
+
+  // 6. staged, but the restart never reaches stock: said as it is (the installer
+  // is on the unit and starts at its next start), and no bootloader steps
+  await card({ secrets: ['betafpv-p1-stock-root'], reboot: 'no answer from 192.168.3.100:22' });
+  await until(`!document.querySelector('#flash').disabled`, 3000, 'Install ready (no restart)'); await click('#flash');
+  await until(`document.querySelector('#flow-list li[data-state="failed"]')`, 30000, 'the restart that never got there fails the step');
+  const unsent = await js(`({ detail: document.querySelector('#flow-list li[data-state="failed"] .detail').textContent, result: document.querySelector('#flow-result').textContent, calls: window.__calls, execs: window.__execs.length })`);
+  check(/could not be told to restart/.test(unsent.detail), `restart not sent, step: ${unsent.detail}`);
+  check(/installer is on the unit and starts by itself/.test(unsent.result) && !/Nothing was written/.test(unsent.result), `restart not sent, advice: ${unsent.result}`);
+  check(!unsent.calls.includes('usb_open') && unsent.execs === 5, `restart not sent: ${unsent.execs} ssh commands, ${unsent.calls.join(' ')}`);
 } catch (e) {
   failures.push(e.message);
 } finally {

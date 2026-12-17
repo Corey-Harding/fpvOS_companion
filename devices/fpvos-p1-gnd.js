@@ -114,7 +114,7 @@ export const FPVOS_P1_GND = defineDevice({
       // Connect asks which ground unit it is (their stock ports look the same): the
       // install card then takes that unit's own bundle, never the first listed. One
       // recovery serves all three, so the unit only picks the bundle.
-      units: P1_GND_UNITS.map((u) => Object.freeze({ id: u.id, ui: Object.freeze({ ...GND_UI, name: `BETAFPV ${u.name}`,
+      units: P1_GND_UNITS.map((u) => Object.freeze({ id: u.id, name: u.name, ui: Object.freeze({ ...GND_UI, name: `BETAFPV ${u.name}`,
         title: `Stock BETAFPV ${u.name}`, confirm: `This is a BETAFPV ${u.name} on ${STOCK}.`,
         ask: `Prepare this BETAFPV ${u.name} in the browser and install fpvOS? On ${STOCK}, kept on external power throughout. `
           + 'Nothing is written to flash yet; the bootloader is checked first.' }) })),

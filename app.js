@@ -165,6 +165,10 @@ tabs?.addEventListener('message', async (e) => {
 async function autoConnect(port) {
   if (state.busy || state.link || state.connecting || document.visibilityState !== 'visible') return;
   if (state.recoveryApp) return;
+  // a stock unit's card waiting for its Install: another unit plugged in beside
+  // it is not connected under it (the card would show that unit's firmware,
+  // and the install would look its release up there). Connect still opens it.
+  if (stockReady()) return;
   if (await anotherTabAtWork()) return;
   const ports = port ? [port] : await navigator.serial.getPorts().catch(() => []);
   const p = ports.find(isOurs);
@@ -301,7 +305,10 @@ async function openPort(port) {
   // a downloaded image belongs to the unit it was fetched for; a chosen file is
   // checked again against whatever is connected now
   if (state.image?.catalog) { state.image = null; state.flashed = null; }
-  if (!releasesFor(state.profile).some((e) => e.key === state.pick) && state.pick !== 'file'
+  // (a unit's own bundle is chosen again once this connection has said which
+  // unit it is: the one chosen for the unit before is not this one's)
+  const kept = releasesFor(state.profile).find((e) => e.key === state.pick);
+  if ((!kept || (kept.unit && state.unitId == null)) && state.pick !== 'file'
     && !state.tests.some((t) => `test:${t.path}` === state.pick)) state.pick = '';
   render();
   if (state.profile && state.image?.file) loadFile(state.image.file);
@@ -335,6 +342,11 @@ function disconnected() {
   state.modeError = state.stockError = null;
   state.stockGone = false;
   state.unlockOverride = null;
+  // a release chosen for this unit is not the next unit's (a file is checked
+  // again against whatever connects)
+  if (!pickedIsFile()) state.pick = '';
+  // the Gallery's list is this unit's card (export-view.js reads the next one's anew)
+  window.dispatchEvent(new Event('fpvos-unit-gone'));
   setUnitStatus('idle', 'Not connected');
   log('device disconnected');
   render();
@@ -759,7 +771,7 @@ async function runFlow() {
     f.status = 'done';
     f.result = { ok: true, title: runs ? `Your ${ui.name} runs fpvOS` : 'fpvOS is installed', text: state.flashed.text };
   } catch (e) {
-    return flowFailed(at === 'install' && currentStage === 'restart' ? 'verify' : at, e);
+    return flowFailed(at === 'install' && currentStage === 'restart' ? 'verify' : at, e, { staged: staged && at === 'connect' });
   } finally { render(); }
 }
 
@@ -845,18 +857,22 @@ async function connectRecovery(profile, ui) {
   setStep('connect', { pick: null });
 }
 
-function flowFailed(id, e) {
+function flowFailed(id, e, { staged = false } = {}) {
   const f = state.flow;
   if (!f) return;
   const text = e.name === 'AbortError' ? 'Cancelled.' : pageWasUpdated(e) ? STALE : e.message;
   setStep(id, { state: 'failed', detail: text, frac: null, pick: null });
   f.status = 'failed';
-  const where = ['ssh', 'restart', 'connect'].includes(id) ? 'Nothing was written to the unit\'s flash.'
+  // the installer staged over stock's USB network (its files and stock's
+  // clean-mode flag on /usrdata) starts at stock's next start, whatever failed after
+  const where = staged || e?.staged ? 'The fpvOS installer is on the unit and starts by itself at its next start; stock is otherwise unchanged.'
+    : ['ssh', 'restart', 'connect'].includes(id) ? 'Nothing was written to the unit\'s flash.'
     : id === 'load' ? 'Nothing was written to the unit: the recovery runs in RAM only.'
     : 'Stock is still on its own bank.';
   // the unit was told to install: it may still be writing, so no power cut yet
   const wait = e?.updateTriggered ? 'The unit may still be writing its flash: leave it plugged in and powered for 10 minutes. Then unplug' : 'Unplug';
-  f.result = { ok: false, text: `${where} ${wait} the unit and its power for five seconds, plug it back in, then press Connect to start again.` };
+  f.result = { ok: false, text: `${where} ${wait} the unit and its power for five seconds, plug it back in, then press Connect${
+    staged || e?.staged ? ': it comes up as the fpvOS installer, and its card installs from there (if it comes up on stock, start again).' : ' to start again.'}` };
   log(`${f.choice.ui.name}: ${flowStep(id)?.label ?? id} failed: ${text}`, 'warn');
   render();
 }
@@ -1184,7 +1200,12 @@ function initGist() {
 function askUnit(releases) {
   if (state.unitId !== undefined || view() !== 'flasher' || !state.link || state.connecting || state.busy
     || inFlow() || document.querySelector('dialog[open]') || !releases.some((e) => e.unit)) return;
-  const units = [...new Map(releases.filter((e) => e.unit).map((e) => [e.unit, e.unitName ?? e.unit])).entries()];
+  // the units the device's own profile names, whichever of them the catalog
+  // lists: a catalog with one unit's bundle does not make the connected unit
+  // that one (a test catalog), and a unit it leaves out gets no other's bundle
+  const listed = new Map(releases.filter((e) => e.unit).map((e) => [e.unit, e.unitName ?? e.unit]));
+  const known = state.profile.meta.preparation?.units;
+  const units = known ? known.map((u) => [u.id, listed.get(u.id) ?? u.name]) : [...listed.entries()];
   state.unitId = units.length === 1 ? units[0][0] : null;
   if (units.length < 2) return;
   queueMicrotask(async () => {
@@ -1386,8 +1407,9 @@ function selection() {
   return state.operation?.plan ?? evaluateSelection({ info: state.info, profile: state.profile, image: state.image,
     unlockOverride: state.unlockOverride, developer: developerPage(), unit: flowUnit() });
 }
-// the unit the stock install flow was told this is: a bundle for another is refused
-const flowUnit = () => (state.flow?.status === 'running' ? state.flow.choice.unit ?? null : null);
+// the unit the stock install flow was told this is, or the one the user said
+// is connected (askUnit): a bundle for another is refused
+const flowUnit = () => (state.flow?.status === 'running' ? state.flow.choice.unit ?? null : state.unitId ?? null);
 
 // ------------------------------------------------------------------ flash --
 
@@ -2014,11 +2036,14 @@ let tempReading = false;
 async function readTemp() {
   const session = state.session;
   if (!session || !unitTemp() || tempReading || state.busy || state.syncing || state.hud?.loading || state.hud?.saving
-    || document.visibilityState !== 'visible') return;
+    || document.visibilityState !== 'visible' || document.querySelector('dialog[open]')) return;
   tempReading = true;
   try {
     const info = await session.deviceInfo({ timeoutMs: 3000 });
-    if (state.session !== session || !state.info || !(info.cpuTemp > 0) || info.cpuTemp === state.info.cpuTemp) return;
+    // (not under an open question: an install's confirmation is for the unit as
+    // it was read, and a new reading under it made its Install do nothing)
+    if (state.session !== session || !state.info || !(info.cpuTemp > 0) || info.cpuTemp === state.info.cpuTemp
+      || document.querySelector('dialog[open]')) return;
     state.info = { ...state.info, cpuTemp: info.cpuTemp };
     render();
   } catch (e) {
@@ -2151,8 +2176,12 @@ function dialogAnswer(d) {
   });
 }
 
-function ask(title, text, okLabel) {
+// One question at a time: the Gallery's own (export-view.js) is asked in the
+// same dialog, and one written over another had a single click answer both
+// (a recording deleted and an install started). A second waits for the first.
+async function ask(title, text, okLabel) {
   const d = $('ask');
+  while (d.open) await dialogAnswer(d);
   $('ask-title').textContent = title;
   $('ask-text').textContent = text;
   $('ask-ok').textContent = okLabel ?? 'OK';
@@ -2702,6 +2731,9 @@ function init() {
   };
 
   window.addEventListener('beforeunload', (e) => { if (state.busy) e.preventDefault(); });
+  // for the page's own reload onto a newer release (index.html): not while it is at work
+  window.fpvosAtWork = () => !!(state.busy || state.preparing || state.connecting || state.downloading || state.syncing
+    || state.hud?.saving || inFlow() || document.querySelector('dialog[open]') || window.fpvosGalleryAtWork?.());
   // a file dropped anywhere on the page is a local file; the browser would
   // otherwise open it and leave the page
   window.addEventListener('dragover', (e) => e.preventDefault());

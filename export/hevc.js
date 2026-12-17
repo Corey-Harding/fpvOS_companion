@@ -30,6 +30,7 @@ export class SoftHevc {
     this.last = null;    // the last picture out: {width, height, data}
     this.errors = 0;     // pictures the decoder found damaged or refused
     this.opened = false;
+    this.buf = 0; this.bufSize = 0;   // the input buffer, kept from one open to the next
   }
   // rec: a recording (mp4-demux.js): its hvcC and size
   open(rec) {
@@ -44,7 +45,6 @@ export class SoftHevc {
     this.last = null;
     this.errors = 0;
     this.opened = true;
-    this.buf = 0; this.bufSize = 0;
   }
   // One picture (its MP4 sample) at us microseconds: the pictures that came
   // out, [{timestamp, width, height, data (I420), damaged, repeated}].

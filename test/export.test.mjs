@@ -851,3 +851,18 @@ test('unified: exported with WebCodecs stand-ins: the overlay drawn over each pi
     assert.equal(drawn.length, 0);
   } finally { fake.restore(); globalThis.OffscreenCanvas = saved; }
 });
+
+test('software H.265: the input buffer is kept from one open to the next, and freed at close', () => {
+  // a stand-in for the decoder module: what is allocated and not freed yet
+  const held = new Set();
+  let next = 16;
+  const m = { HEAPU8: new Uint8Array(1 << 16), _malloc: (n) => { const p = next; next += n; held.add(p); return p; }, _free: (p) => { held.delete(p); },
+    _hd_open: () => 0, _hd_send: () => 0, _hd_receive: () => 0, _hd_flush: () => {}, _hd_close: () => {} };
+  const soft = new SoftHevc(m);
+  const rec = { description: new Uint8Array(20), width: 16, height: 16 };
+  // a jump in the preview opens the decoder again (soft-preview-worker.js): many times a drag
+  for (let i = 0; i < 50; i++) { soft.open(rec); soft.decode(new Uint8Array(1000), i); }
+  assert.equal(held.size, 1, `${held.size} buffers held after 50 opens`);
+  soft.close();
+  assert.equal(held.size, 0);
+});
