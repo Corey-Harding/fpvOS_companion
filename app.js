@@ -21,7 +21,7 @@ import { SIDES, SPOTS, FIELDS, DEFAULTS, spotKey, choicesFor, readHudConfig, wri
 import { vrxStockRestore, unitStockRoot, VRX_STOCK_ROOTS } from './stages/vrx-stock-restore.js';
 import { browserPrepareSupport, recoveryAppDownload, recoveryAppUrl } from './prepare-support.js';
 import { desktopApp, recipeFor, stepsOf, runRecipe } from './desktop-recipe.js';
-import { SshRefused } from './stages/p1-ssh-bootstrap.js';
+import { SshRefused, P1_STOCK_NET_USB } from './stages/p1-ssh-bootstrap.js';
 import { chosenGist, parseGistRef, readGist, refText, remember, rememberedGist, testWarning, verifyDownload } from './gist-catalog.js';
 
 const isOurs = (port) => !!profileForUsb(port.getInfo());
@@ -752,6 +752,17 @@ async function sshInstaller(ssh, { ui, password, signal, begin, done }) {
   }
   // on macOS the app's USB network needs its administrator prompt first
   if (app.usb?.ready) { setStep('ssh', { detail: 'Asking for USB access…' }); await app.usb.ready(); }
+  // on Windows, WinUSB on stock's USB network (once per PC, a UAC prompt), as
+  // the P1 AIO's recipe does: Windows' own RNDIS driver holds it otherwise
+  if (app.os === 'windows' && app.driver?.prepare) {
+    setStep('ssh', { detail: 'Preparing USB access (Windows may ask for permission once)…' });
+    let ready;
+    try { ready = await app.driver.prepare(P1_STOCK_NET_USB.vendorId, P1_STOCK_NET_USB.productId); } catch (e) {
+      return instead(`no WinUSB on stock's USB network (${String(e?.message ?? e)})`);
+    }
+    if (!ready?.present) return instead('stock\'s USB network (1D6B:0101) is not on USB');
+    if (ready.installed) log(`${ui.name}: WinUSB is bound to stock's USB network`);
+  }
   try {
     await ssh.stage({ app, auth, assets, signal, status: (text) => { setStep('ssh', { detail: text, frac: null }); log(text, 'debug'); },
       progress: (frac) => setStep('ssh', { frac }),

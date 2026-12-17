@@ -31,7 +31,7 @@ const FPVOS = { path: '/dev/cu.usbmodem3101', usbVendorId: 0x1d6b, usbProductId:
 // stock port goes and the installer's comes.
 const FAKE_APP = `(() => {
   const fake = JSON.parse(sessionStorage.getItem('fake') ?? '{}');
-  Object.defineProperty(globalThis, 'FPVOS_DESKTOP', { value: Object.freeze({ version: '1.2.7', os: 'macos',
+  Object.defineProperty(globalThis, 'FPVOS_DESKTOP', { value: Object.freeze({ version: '1.2.7', os: fake.os ?? 'macos',
     modules: { serial: 1, usb: 1, driver: 1, net: 1, ssh: 2 }, usb: [{ vendorId: 0x1d6b, productId: 0x0100 }], net: [{ vendorId: 0x1d6b, productId: 0x0101 }], secrets: fake.secrets ?? [] }) });
   const calls = window.__calls = [], execs = window.__execs = [], blobs = new Map();
   window.__ports = [${JSON.stringify(SIRIUS)}];
@@ -40,6 +40,8 @@ const FAKE_APP = `(() => {
     switch (cmd) {
       case 'serial_list': return window.__ports;
       case 'usb_ready': return null;
+      // Windows: WinUSB on stock's USB network (fake.driver: what the app says)
+      case 'driver_prepare': window.__driver = [args.vendorId, args.productId]; return fake.driver ?? { installed: true, present: true };
       case 'usb_list': return [];
       case 'blob_put': { const id = blobs.size + 1; blobs.set(id, args.length ?? args.byteLength ?? 0); return id; }
       case 'ssh_exec': {
@@ -144,6 +146,21 @@ try {
   check(/P1 Air: stock firmware P1_SKY 2\.1\.2\.rel \(hardware V1\.0\), read from the unit at 192\.168\.3\.99$/.test(airLine), `P1 Air stock version in the log: ${JSON.stringify(airLine)}`);
   check(air[1]?.input > 1_000_000 && /reboot/.test(air[2]?.command ?? ''), `P1 Air staged and restarted: input ${air[1]?.input}`);
   check((await step(1))?.state === 'done' && /fpvOS installer/.test((await step(1))?.label), `P1 Air restart step: ${JSON.stringify(await step(1))}`);
+
+  // 5. Windows: WinUSB goes on stock's USB network before any SSH (its own
+  // RNDIS driver holds it otherwise), as the P1 AIO's recipe does
+  await card({ secrets: ['betafpv-p1-stock-root'], os: 'windows' }, 'P1 Air');
+  await until(`!document.querySelector('#flash').disabled`, 3000, 'Windows Install ready'); await click('#flash');
+  await until(`window.__calls.includes('serial_open') || document.querySelector('#flow-list li[data-state="failed"]')`, 20000, 'Windows on to the installer');
+  const win = await js('window.__calls');
+  check(win.includes('driver_prepare') && win.indexOf('driver_prepare') < win.indexOf('ssh_exec'), `WinUSB before SSH: ${win.join(' ')}`);
+  check(JSON.stringify(await js('window.__driver')) === JSON.stringify([0x1d6b, 0x0101]), `WinUSB on 1d6b:0101: ${JSON.stringify(await js('window.__driver'))}`);
+  check((await js('window.__execs')).length === 3, `Windows ssh commands: ${(await js('window.__execs')).length}`);
+  // the network not there: the bootloader steps, no SSH
+  await card({ secrets: ['betafpv-p1-stock-root'], os: 'windows', driver: { installed: false, present: false } }, 'P1 Air');
+  await until(`!document.querySelector('#flash').disabled`, 3000, 'Windows Install ready (no network)'); await click('#flash');
+  await until(`/Not used: stock's USB network \\(1D6B:0101\\) is not on USB/.test(document.querySelector('#flow-list li .detail').textContent)`, 10000, 'no network on Windows: not used');
+  check((await js('window.__execs')).length === 0, 'SSH tried without the USB network');
 } catch (e) {
   failures.push(e.message);
 } finally {
