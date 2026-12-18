@@ -97,7 +97,14 @@ async function steadyDigitalStockDetection() {
   const fail = [];
   if (!await js("document.querySelector('#unit-info').hidden")) fail.push('stock SteadyDigital auto-connected as a device');
   if (!await js("document.querySelector('#flow').hidden")) fail.push('install card shown before a stock SteadyDigital was found');
-  await stockCard('?device=sdstock');
+  // the stock Sirius port belongs to the SteadyDigital and the Draco alike: the user says which
+  await js("document.querySelector('#header-connect').click()");
+  await until("document.querySelector('#unit-choice').open", 3000, 'which stock Sirius unit');
+  const offered = String(await js("[...document.querySelectorAll('#unit-choice-options button')].map((b) => b.textContent).join('|')"));
+  if (offered !== 'HGLRC Draco|Skyzone SteadyDigital') fail.push(`wrong stock Sirius choices: ${offered}`);
+  if (await js("Array.isArray(window.__fake.p1RebootRaw)")) fail.push('a reboot was sent before the unit was chosen');
+  await js("[...document.querySelectorAll('#unit-choice-options button')].find((b) => b.textContent === 'Skyzone SteadyDigital').click()");
+  await until("!document.querySelector('#device').hidden && document.querySelector('#device-title').textContent === 'Install fpvOS'", 3000, 'install card');
   if (!await js("/Skyzone SteadyDigital/.test(document.querySelector('#from-sub').textContent) && !/P1/.test(document.querySelector('#device').textContent)")) fail.push('card names the wrong board');
   await flowFile(p1Fwu);
   await until("!document.querySelector('#flash').disabled", 3000, 'Install for the file');
@@ -123,6 +130,8 @@ async function preparationBlockedOffLinux(linuxUA) {
       await cdp('Page.navigate', { url: `${base}?device=sdstock` });
       await until("document.readyState === 'complete' && !document.querySelector('#header-connect').hidden", 10000, `stock page (${os} UA)`);
       await js("document.querySelector('#header-connect').click()");
+      await until("document.querySelector('#unit-choice').open", 3000, `which stock Sirius unit (${os})`);
+      await js("[...document.querySelectorAll('#unit-choice-options button')].find((b) => b.textContent === 'Skyzone SteadyDigital').click()");
       await until("!document.querySelector('#recovery-app').hidden && document.querySelector('#recovery-app').open", 3000, `recovery app panel (${os})`);
       if (!await js(`document.querySelector('#recovery-os').textContent === ${JSON.stringify(os)}`)) fail.push(`${os}: the panel does not name ${os}`);
       if (os === 'macOS') {
@@ -861,6 +870,8 @@ async function configuration() {
   await until("document.readyState === 'complete' && document.body.dataset.view === 'home' && !document.querySelector('#header-connect').hidden", 10000, 'Configuration with no unit: home');
   if (!await js("document.querySelector('#go-configure').hidden && document.querySelector('#go-gallery').hidden")) fail.push('home, disconnected: Configuration or Gallery card shows');
   await js("document.querySelector('#header-connect').click()");
+  await until("document.querySelector('#unit-choice').open", 3000, 'which stock Sirius unit');
+  await js("[...document.querySelectorAll('#unit-choice-options button')].find((b) => b.textContent === 'Skyzone SteadyDigital').click()");
   await until("location.hash === '#flasher' && !document.querySelector('#flow').hidden", 5000, 'stock unit: its install in the Flasher');
   // a stock P1 from home: the Flasher's page first, and the question of which unit asked on it
   await cdp('Page.navigate', { url: `${base}?device=p1stock&fromhome#home` });

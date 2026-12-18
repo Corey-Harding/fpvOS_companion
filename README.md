@@ -52,6 +52,7 @@ a level until its fix is checked on hardware.
 | Skyzone SteadyDigital | 3 Tested |
 | Ascent VRX | 2 Boots |
 | BETAFPV P1 HD VRX (Standard, Nano), VR04 HD and HD Pro goggles | 2 Boots |
+| HGLRC Draco VRX | 2 Boots |
 | BETAFPV P1 AIO | 1 Experimental |
 
 Ratings set 2026-12-06. Where a hardware check behind a rating left no stock
@@ -80,11 +81,12 @@ image without a version check, so other Lite versions may work).
 | BETAFPV P1 HD VRX (Standard) | 2.0.8, 2.1.4 | ☑️ | ☑️ | ☑️ | verified through the Nano, the same board and stock firmware (one stock product, `P1_GND_VRX`); the same recovery; its bundle is `fpvos-p1-hd-vrx`, shared with the Nano |
 | BETAFPV P1 HD VRX (Nano) | 2.0.8, 2.1.4 | ☑️ | ☑️ | ☑️ | verified: installed from /preview1/ (2026.12.beta1-fe529882) and released as 2026.11.beta1; the same recovery; its bundle is `fpvos-p1-hd-vrx` |
 | Skyzone SteadyDigital | SD10P_V2.0.0B03 | ✅ | ✅ | ✅ | macOS (2026-11-22) and Windows (2026-11-23) through the fpvOS Recovery app: stock → recovery → install, display and video working; fpvOS goes to the bank stock is not running from, stock kept on the other |
+| HGLRC Draco VRX | 2.1.2 | ✅ | ☑️ | ☑️ | Linux: stock → recovery → install from this page 2026-12-15, display and video working at 1080p60; fpvOS goes to the bank stock is not running from, stock kept on the other. The same v2 bootloader and Sirius port as the SteadyDigital's |
 
 A Lite was flashed to fpvOS beta3 on hardware (2026-10-08), but its stock
 version and host OS were not recorded.
 
-The P1 Air and SteadyDigital first install starts with a one-time preparation
+The P1 Air, SteadyDigital and Draco first install starts with a one-time preparation
 over WebHID that works **only on Linux and ChromeOS**: macOS and Windows cannot
 send the stock bootloader's reports (confirmed on a SteadyDigital, 2026-11-20;
 the P1 has the same loader). On macOS and Windows the page hands that step to
@@ -102,6 +104,7 @@ itself. The app only uses the unit's memory; the page then installs as usual.
 | BETAFPV P1 Air | `.fwu` through fpvOS recovery | ☑️ | ☑️ | ☑️ | the 2026-11-03 install ran this step on Linux; checked on hardware since (rated Tested), host OS not recorded |
 | BETAFPV VR04 goggles / P1 HD VRX | `.fwu` through fpvOS recovery | ☑️ | ☑️ | ☑️ | checked on hardware (rated Boots); host OS not recorded |
 | Skyzone SteadyDigital | `.fwu` through fpvOS recovery | ☑️ | ☑️ | ☑️ | checked on hardware (rated Tested); host OS not recorded |
+| HGLRC Draco VRX | `.fwu` through fpvOS recovery | ✅ | ☑️ | ☑️ | Linux: re-flashed repeatedly from this page, 2026-12-15 (rated Boots); macOS and Windows not recorded |
 
 Stock → stock (Ascent signed upgrades, the unlocked VRX downgrade to 17.5.8)
 works on any OS and was hardware-tested; host OS not recorded.
@@ -120,17 +123,19 @@ kernel/DTB writes are not power-loss safe. A restoration `.fwu` puts the stock
 kernel/DTB back from the unit's original backups. See
 [AR9311 fpvOS recovery service](docs/architecture.md#ar9311-fpvos-recovery-service).
 
-### BETAFPV P1 Air and Skyzone SteadyDigital
+### BETAFPV P1 Air, Skyzone SteadyDigital and HGLRC Draco VRX
 
 1. On stock, click **Connect** and pick the unit's Sirius port. The page
-   recognises it and offers to prepare it. For the P1 the page finds which
-   bootloader it has, 1.0.44's or 2.x's, by probing the 1.0.44 one first.
-2. It restarts the unit into its USB download mode; click **2. Load P1 recovery** (or **SteadyDigital recovery**) and
+   recognises it and offers to prepare it; the SteadyDigital and the Draco
+   share that port, so the page asks which unit is connected. For the P1 the
+   page finds which bootloader it has, 1.0.44's or 2.x's, by probing the
+   1.0.44 one first.
+2. It restarts the unit into its USB download mode; click **2. Load P1 recovery** (or **SteadyDigital recovery**, **Draco recovery**) and
    pick the **USB download gadget**. The page checks the bootloader and loads
    the fpvOS recovery into RAM; nothing is written to flash yet.
-3. In recovery, pick the unit's serial port and its `.fwu` (`fpvos-p1-air.fwu`
-   or the `skyzone-steadydigital-flash` build). The page installs it, reboots and
-   checks the running package's SHA-256.
+3. In recovery, pick the unit's serial port and its `.fwu` (`fpvos-p1-air.fwu`,
+   the `skyzone-steadydigital-flash` build or the Draco's `fpvos-draco` build).
+   The page installs it, reboots and checks the running package's SHA-256.
 
 The **VR04 HD FPV Goggles and the P1 HD VRX (Standard and Nano)** go the same way. A stock P1 ground unit
 has the P1 Air's Sirius port and the same USB download gadget, and the two

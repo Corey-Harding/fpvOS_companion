@@ -116,7 +116,9 @@ export async function FPVOS_REBOOT_VERIFY(ctx) {
       || !/^FPV-Ascent-Gnd-485-V\d+\.\d+-\d+\.\d+$/.test(after.hardware)
       || !after.serial || after.status !== 0) throw new Error('Original-stock restoration completed, but stock boot identity was not verified.');
   } else if (!ctx.profile.meta.identity.matches(after) || after.firmware !== ctx.image.parsed.sha256) {
-    throw new Error('fpvOS installed package SHA-256 was not verified after reboot.');
+    throw new Error(ctx.profile.meta.identity.matches(after) && after.detail === 'clean RAM mode'
+      ? 'The unit rebooted into update mode: the installed package was not activated. Connect and install it again; if it happens again, power-cycle the unit and retry.'
+      : 'fpvOS installed package SHA-256 was not verified after reboot.');
   }
   ctx.runtime.finalInfo = after;
   ctx.runtime.postflashVerified = true;
