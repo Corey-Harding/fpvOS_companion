@@ -63,6 +63,9 @@ button.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--error)
 .dvr-copy-figure > span:first-child { font-size: 34px; font-weight: 600; color: var(--accent); font-variant-numeric: tabular-nums; }
 .dvr-copy .track { height: 12px; }
 #dvr-copy-bar[data-state="failed"] { background: var(--error); }
+.dvr-bg-copy { margin-top: 8px; display: grid; gap: 6px; }
+.dvr-bg-copy .track { height: 6px; margin-top: 0; }
+.dvr-bg-copy .bar[data-state="failed"] { background: repeating-linear-gradient(90deg, var(--error) 0 12px, transparent 12px 16px); }
 .dvr-copy .dvr-foot button { margin-left: auto; }
 /* The editor: the player, the trim, the export. */
 .dvr-item-head h2 { margin: 0; text-transform: none; letter-spacing: 0.02em; }

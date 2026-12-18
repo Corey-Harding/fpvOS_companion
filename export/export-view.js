@@ -3,8 +3,11 @@
 //     its USB network (receiver-http.js: kestrel-gnd's web server, the VRX
 //     Pro), with its thumbnail, or in a folder; deleted from the card one by
 //     one or a selection at a time;
-//   - one clicked is copied to this computer, with its progress;
-//   - then the editor: played with its HUD over it (a unified recording's
+//   - one clicked opens at once from the receiver (its index and the pictures
+//     shown read by ranges, played in software) while it is copied to this
+//     computer behind the editor; once copied, played and exported from the
+//     copy;
+//   - the editor: played with its HUD over it (a unified recording's
 //     overlay track, overlay.js; for one from before, the receiver's own
 //     renderer from the sidecar, hud.js; decoded in software, soft-player.js,
 //     where the browser cannot play it), its details (the JSON track's
@@ -54,7 +57,8 @@ const state = {
   deleting: false,
   listing: false,
   listError: null,
-  copying: null,    // AbortController of the copy in progress
+  copying: null,    // AbortController of the opening in progress (HUD data, index)
+  background: null, // the recording open being copied here: {r, ctl, done, started, slow, error}
   current: null,    // the recording open in the editor
   previewHud: null,
   soft: null,       // the software player, where the <video> could not play the recording
@@ -127,6 +131,7 @@ function html() {
       <button type="button" id="dvr-trim-reset" class="link">Reset</button>
     </div>
     <div id="export-preview-note" class="note"></div>
+    <div id="dvr-bg-copy" class="dvr-bg-copy" role="status" hidden><span class="note"></span><div class="track"><div class="bar"></div></div></div>
     </div><div class="dvr-edit-side">
     <div class="dvr-sheet">
       <div class="dvr-rows">
@@ -232,6 +237,10 @@ function toList() {
   state.copying?.abort();
   screen('list');
 }
+// What a recording is read from: its copy here, else (while it is copied)
+// the receiver, by ranges.
+const media = (r) => r.video || (state.background?.r === r ? r.remote.video : null);
+const copied = (r) => !!r.video;
 
 // ----------------------------------------------------------------- list --
 function collect(files, source) {
@@ -260,6 +269,7 @@ function indexed(r) {
 }
 function show(recordings, kind, source) {
   state.copying?.abort();
+  stopBackground();
   // a recording read before keeps what was learnt of it (its index)
   const before = new Map(state.recordings.map((r) => [r.name, r]));
   for (const r of recordings) {
@@ -484,6 +494,7 @@ async function deleteRecordings(list) {
   renderList();
   for (const r of list) {
     note.textContent = one ? `Deleting ${r.name}…` : `Deleting ${gone + 1} of ${list.length}: ${r.name}…`;
+    if (state.background?.r === r) stopBackground();
     try {
       await deleteHttp(r.remote.video.host, r.name);
     } catch (e) {
@@ -576,11 +587,14 @@ async function listReceiver() {
 }
 
 // ------------------------------------------------------------------ copy --
-// A recording clicked: copied from the receiver first (with its HUD data),
-// then opened in the editor. One copy is kept at a time.
+// A recording clicked: its HUD data copied from the receiver first (small;
+// the HUD is drawn from it) and its index read by ranges, then the editor at
+// once, the recording copied to this computer behind it (startCopy). One
+// copy is kept at a time.
 async function openRecording(r) {
   if (!r || r.recording || state.copying || state.exporting || state.deleting || problem(r)) return false;
-  if (!r.video) {
+  if (!r.video && state.background?.r !== r) {
+    stopBackground();
     const ctl = state.copying = new AbortController();
     for (const o of state.recordings) if (o.remote && o !== r) o.video = o.telemetry = null;
     await forgetCopies([]);
@@ -590,24 +604,20 @@ async function openRecording(r) {
     for (const f of [r.remote.video, r.remote.telemetry]) if (f) f.log = () => { $('dvr-copy-note').textContent = 'The receiver is slow to answer: asking again…'; };
     $('dvr-copy-note').textContent = '';
     $('dvr-copy-bar').dataset.state = '';
-    const total = r.size + (r.remote.telemetry?.size ?? 0);
+    const total = r.remote.telemetry?.size ?? 0;
     const started = Date.now();
-    const progress = (base) => (done) => {
-      const all = base + done, f = all / total, s = (Date.now() - started) / 1000;
+    const progress = (done) => {
+      const f = total ? done / total : 0, s = (Date.now() - started) / 1000;
       $('dvr-copy-bar').style.width = `${(f * 100).toFixed(1)}%`;
       $('dvr-copy-percent').textContent = `${Math.floor(f * 100)}%`;
-      $('dvr-copy-time').textContent = [
-        `${seconds(s)} elapsed`,
-        f > 0.02 && s > 1 ? `about ${seconds(s / f - s)} left` : '',
-        `${size(all)} of ${size(total)}`,
-        s > 1 ? `${size(all / s)}/s` : '',
-      ].filter(Boolean).join(' · ');
+      $('dvr-copy-time').textContent = [`${seconds(s)} elapsed`, total ? `${size(done)} of ${size(total)} of HUD data` : 'reading its index'].join(' · ');
     };
-    progress(0)(0);
+    progress(0);
     try {
-      const telemetry = r.remote.telemetry ? await copyToComputer(r.remote.telemetry, { signal: ctl.signal, onProgress: progress(0) }) : null;
-      const video = await copyToComputer(r.remote.video, { signal: ctl.signal, onProgress: (d) => { $('dvr-copy-note').textContent = ''; progress(r.remote.telemetry?.size ?? 0)(d); } });
-      r.video = video; r.telemetry = telemetry;
+      r.telemetry = r.remote.telemetry ? await copyToComputer(r.remote.telemetry, { signal: ctl.signal, onProgress: progress }) : null;
+      if (!r.rec && !r.error) {
+        try { r.rec = await readRecording(r.remote.video); indexed(r); } catch (e) { r.error = e.message; }
+      }
     } catch (e) {
       const canceled = ctl.signal.aborted;
       state.copying = null;
@@ -618,10 +628,70 @@ async function openRecording(r) {
       return false;
     }
     state.copying = null;
+    if (!problem(r)) startCopy(r);
   }
   screen('edit');
   await edit(r);
   return true;
+}
+
+// The recording open, copied to this computer behind the editor: its
+// progress under the preview; once copied, played and exported from the copy
+// (toLocal). Stopped by another recording opened, the list read again, or a
+// cancel; a copy that fails is said, the editor going on from the receiver.
+function startCopy(r) {
+  const ctl = new AbortController();
+  const bg = state.background = { r, ctl, done: 0, started: Date.now(), slow: false, error: '' };
+  r.remote.video.log = () => { bg.slow = true; renderCopy(); };
+  renderCopy();
+  copyToComputer(r.remote.video, { signal: ctl.signal, onProgress: (d) => { bg.done = d; bg.slow = false; renderCopy(); } })
+    .then((file) => {
+      if (state.background !== bg) return;
+      state.background = null;
+      r.video = file;
+      renderCopy();
+      if (state.current === r && state.screen === 'edit') toLocal(r);
+    }, (e) => {
+      if (state.background !== bg) return;
+      if (ctl.signal.aborted) { state.background = null; renderCopy(); return; }
+      bg.error = e.message;
+      renderCopy();
+    });
+}
+function stopBackground() {
+  const bg = state.background;
+  state.background = null;
+  bg?.ctl.abort();
+  if (bg && state.current === bg.r) renderCopy();
+}
+// The copy's line under the preview (hidden once copied).
+function renderCopy() {
+  const r = state.current, bg = state.background, el = $('dvr-bg-copy');
+  if (!el) return;
+  el.hidden = !r || !bg || bg.r !== r;
+  if (el.hidden) { if (!state.exporting) $('export-go-sub').textContent = ''; return; }
+  const f = bg.done / r.size, s = (Date.now() - bg.started) / 1000;
+  el.querySelector('.bar').style.width = `${(f * 100).toFixed(1)}%`;
+  el.querySelector('.bar').dataset.state = bg.error ? 'failed' : '';
+  el.querySelector('span').textContent = bg.error ? `Not copied to this computer: ${bg.error}. It still plays from the receiver.`
+    : [`Copying to this computer: ${Math.floor(f * 100)}%`, `${size(bg.done)} of ${size(r.size)}`,
+      s > 1 && bg.done ? `${size(bg.done / s)}/s` : '', f > 0.02 && s > 1 ? `about ${seconds(s / f - s)} left` : '',
+      bg.slow ? 'the receiver is slow to answer: asking again' : ''].filter(Boolean).join(' · ');
+  if (!state.exporting) {
+    $('export-go').disabled = true;
+    $('export-go-sub').textContent = bg.error ? 'Needs the copy' : `Once copied (${Math.floor(f * 100)}%)`;
+  }
+}
+// Copied: the preview from the copy (the browser's own player), where it was,
+// the filmstrip and the gyro, and the export.
+async function toLocal(r) {
+  const at = previewTime(), was = state.soft ? state.soft.paused : true;
+  stopSoft();
+  const token = ++previewToken;
+  startPreview(r, token, at, !was);
+  renderStrip(r);
+  renderDetails(r, token);
+  await renderExport(r, token);
 }
 
 // ------------------------------------------------------------------ edit --
@@ -639,9 +709,10 @@ async function edit(r) {
   canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height);
   const token = ++previewToken;
   if (!r.rec && !r.error) {
-    try { r.rec = await readRecording(r.video); indexed(r); } catch (e) { r.error = e.message; }
+    try { r.rec = await readRecording(media(r)); indexed(r); } catch (e) { r.error = e.message; }
   }
   if (token !== previewToken) return;
+  renderCopy();
   const rec = r.rec;
   $('export-facts').textContent = [when(r.name), rec ? `${rec.width}×${rec.height}, ${duration(rec.durationUs)}` : '', size(r.size)]
     .filter(Boolean).join(' · ');
@@ -678,8 +749,9 @@ async function renderDetails(r, token) {
   const tracks = r.rec?.tracks;
   $('dvr-details').hidden = !tracks || !(tracks.meta || tracks.gpmf);
   if ($('dvr-details').hidden) return;
-  if (tracks.meta && r.header === undefined) r.header = await readHeader(r.video, tracks.meta);
-  if (tracks.gpmf && r.gyro === undefined) r.gyro = await readGpmf(r.video, tracks.gpmf).catch((e) => ({ error: e.message }));
+  if (tracks.meta && r.header === undefined) r.header = await readHeader(media(r), tracks.meta);
+  // the gyro is a sample every second all through the file: read from the copy
+  if (tracks.gpmf && r.gyro === undefined && copied(r)) r.gyro = await readGpmf(r.video, tracks.gpmf).catch((e) => ({ error: e.message }));
   if (token !== previewToken) return;
   const facts = headerFacts(r.header);
   $('dvr-facts').innerHTML = facts.length ? facts.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')
@@ -691,7 +763,8 @@ async function renderDetails(r, token) {
   const g = r.gyro?.streams?.GYRO;
   if (tracks.gpmf) {
     const rate = g && g.count > 1 ? Math.round((g.count - 1) / ((g.t[g.count - 1] - g.t[0]) / 1e6)) : 0;
-    $('dvr-gyro').textContent = r.gyro?.error ? `Unreadable: ${r.gyro.error}`
+    $('dvr-gyro').textContent = !copied(r) && r.gyro === undefined ? 'Read once the recording is copied to this computer.'
+      : r.gyro?.error ? `Unreadable: ${r.gyro.error}`
       : g ? `${g.count.toLocaleString('en-US')} samples at ${rate} Hz${r.gyro.streams.ACCL ? ', with the accelerometer' : ''}. This MP4 is Gyroflow-ready: open it in Gyroflow as it is, or save the gyro as a .gcsv.`
       : 'No gyroscope stream in it.';
     $('dvr-gcsv').disabled = !g;
@@ -710,12 +783,12 @@ function saveText(text, name, type) {
 }
 // The gyro as Gyroflow's .gcsv; the readings as CSV. Returned as text (the browser check).
 async function gyroCsv(r) {
-  r.gyro ??= await readGpmf(r.video, r.rec.tracks.gpmf);
-  r.header ??= r.rec.tracks.meta ? await readHeader(r.video, r.rec.tracks.meta) : null;
+  r.gyro ??= await readGpmf(media(r), r.rec.tracks.gpmf);
+  r.header ??= r.rec.tracks.meta ? await readHeader(media(r), r.rec.tracks.meta) : null;
   return gcsv(r.gyro, r.header, { videoName: r.name });
 }
 async function readingsText(r) {
-  return readingsCsv((await readMeta(r.video, r.rec.tracks.meta)).readings);
+  return readingsCsv((await readMeta(media(r), r.rec.tracks.meta)).readings);
 }
 function renderTrim() {
   const r = state.current, rec = r?.rec;
@@ -760,7 +833,8 @@ function settingsFor(r) {
   return text;
 }
 
-async function startPreview(r, token) {
+// at: where to show (seconds; the trim's start when not said); play: playing from there.
+async function startPreview(r, token, at = null, play = false) {
   const video = $('export-video'), canvas = $('export-overlay');
   const rec = r.rec;
   canvas.width = rec.width;
@@ -769,7 +843,7 @@ async function startPreview(r, token) {
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   canvas.hidden = !r.edit.hud;
   let tr = null, ov = null;
-  if (r.edit.hud && hudOf(r) === 'overlay') ov = new OverlayReader(r.video, rec.tracks.overlay);
+  if (r.edit.hud && hudOf(r) === 'overlay') ov = new OverlayReader(media(r), rec.tracks.overlay);
   else if (r.edit.hud) {
     try {
       state.previewHud = state.previewHud || await Hud.load(fetchAsset);
@@ -786,7 +860,7 @@ async function startPreview(r, token) {
   }
   if (token !== previewToken) return;
   const hud = state.previewHud;
-  video.src = URL.createObjectURL(r.video);
+  const from = at ?? r.edit.startUs / 1e6;
   let busy = false, wanted = null, drawnOnce = false;
   const soft = () => state.soft?.token === token ? state.soft : null;
   // The HUD of the picture shown, drawn for its time (requestVideoFrameCallback
@@ -821,6 +895,15 @@ async function startPreview(r, token) {
       }
     } finally { busy = false; }
   };
+  // Not copied yet: played in software from the receiver (the browser's
+  // player takes a file or a URL, and the receiver's is another origin's,
+  // plain HTTP), its pictures read by ranges ahead of the copy.
+  if (!copied(r)) {
+    if (rec.codec !== 'hevc') { $('export-preview-note').textContent = 'This H.264 recording plays here once it is copied to this computer.'; return; }
+    playInSoftware(r, token, from, draw);
+    return;
+  }
+  video.src = URL.createObjectURL(r.video);
   if ('requestVideoFrameCallback' in video) {
     const onFrame = (_now, meta) => {
       if (token !== previewToken) return;
@@ -842,7 +925,11 @@ async function startPreview(r, token) {
     if (token !== previewToken || soft()) return;
     playInSoftware(r, token, video.currentTime || r.edit.startUs / 1e6, draw);
   };
-  video.onloadeddata = () => { video.currentTime = r.edit.startUs / 1e6; draw(video.currentTime); };
+  video.onloadeddata = () => {
+    video.currentTime = from;
+    draw(video.currentTime);
+    if (play) video.play().catch(() => {});
+  };
 }
 
 // The preview decoded in software (soft-player.js), drawing on its canvas
@@ -869,7 +956,7 @@ async function playInSoftware(r, token, atSeconds, draw) {
   player.token = token;
   player.endUs = r.edit.endUs;
   state.soft = player;
-  try { await player.open(r.video); } catch { return; }
+  try { await player.open(media(r)); } catch { return; }
   if (token !== previewToken) return;
   player.seek(atSeconds);
   renderTransport();
@@ -887,6 +974,8 @@ let stopStrip = null;
 function renderStrip(r) {
   const canvas = $('dvr-tl-strip'), box = canvas.getBoundingClientRect();
   if (!box.width || !r.rec) return;
+  // drawn from the copy (a picture every few seconds all through the file)
+  if (!copied(r)) { stopStrip?.(); canvas.width = canvas.width; return; }
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   const w = Math.round(box.width * dpr), h = Math.round(box.height * dpr);
   if (r.strip?.width === w && r.strip?.height === h) {
@@ -1003,12 +1092,13 @@ async function renderExport(r, token) {
     : !r.caps.decode && r.rec.codec !== 'hevc' ? 'This browser cannot decode this recording\'s H.264 video.'
     : !formats ? 'This browser cannot encode H.264 or H.265 video.' : '';
   if (why) $('export-preview-note').textContent = why;
-  $('export-go').disabled = !!why || state.exporting;
+  $('export-go').disabled = !!why || state.exporting || !copied(r);
+  renderCopy();
 }
 
 async function exportCurrent({ toMemory = false, decode = 'auto' } = {}) {
   const r = state.current;
-  if (!r?.caps || state.exporting) return null;
+  if (!r?.caps || state.exporting || !copied(r)) return null;
   const codec = codecChoice();
   const encoder = { ...r.caps.encoders[codec], bitrate: Math.round(defaultBitrate(r.rec, codec) * qualityChoice()) };
   const name = outName(r);
@@ -1182,6 +1272,7 @@ let unitGone = false;
 window.addEventListener('fpvos-unit-gone', () => { unitGone = true; });
 function forgetReceiver() {
   unitGone = false;
+  stopBackground();
   state.looked = false;
   if (state.source !== 'receiver') return;
   const kept = state.recordings.filter((r) => r.video);
@@ -1192,7 +1283,7 @@ function forgetReceiver() {
 }
 
 // (the page's own reload onto a newer release waits for these, index.html)
-window.fpvosGalleryAtWork = () => !!(state.exporting || state.copying || state.deleting);
+window.fpvosGalleryAtWork = () => !!(state.exporting || state.copying || state.background || state.deleting);
 
 // Built when the view first shows (app.js shows and hides main > [data-view]);
 // coming back to it shows the list.
@@ -1230,6 +1321,7 @@ export function chooseExport({ codec, quality } = {}) {
 // The preview: how it plays ('video', 'software', or null), its time and rate.
 export const previewState = () => ({ mode: state.soft ? 'software' : $('export-video').src ? 'video' : null,
   seconds: previewTime(), paused: state.soft ? state.soft.paused : $('export-video').paused, fps: state.soft?.fps ?? 0,
+  drawn: state.soft?.drawn ?? 0, copying: state.background ? state.background.done / state.background.r.size : null,
   drawn: state.soft?.drawn ?? 0,
   note: $('export-preview-note').textContent });
 export const previewPlay = () => togglePlay();

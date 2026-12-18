@@ -21,11 +21,21 @@
 // long for its answer, and a read is ended only when nothing has come for a
 // while, then asked again from the byte it got to.
 //
+// Reads are scheduled per receiver (Lanes): at most LANES requests at once,
+// as many as a browser opens to one host (Chrome and WebKit: six over
+// HTTP/1.1; a seventh would wait inside the browser, unseen, its stall timer
+// running). A copy takes all but one of them (COPY_LANES), so what the
+// editor asks while a copy runs (the index, a picture to show) never waits
+// behind it: 'now' reads go before 'copy' reads. Measured from a Mac on a P1
+// Nano VRX (kestrel-gnd's sender thread, 2026-12-18): see copies.js.
+//
 // No browser-only APIs: the page and the Node tests share it.
 
 export const DEFAULT_HOST = 'http://192.168.3.1';
 export const LIST_TIMEOUT_MS = 20000;
-export const PIECE = 1 << 20;          // bytes a request asks for
+export const PIECE = 4 << 20;          // bytes a request asks for at most
+export const LANES = 6;                // requests at once, a receiver
+export const COPY_LANES = LANES - 1;   // of them, a copy's
 const STALL_MS = 5000;                 // nothing came for this long: asked again
 // The VRX Pro's USB network goes silent now and then, both ways, for a
 // moment or for 15 s and more, with nothing in either side's log (a fault of
@@ -40,6 +50,58 @@ const pause = (ms, signal) => new Promise((resolve) => {
   function done() { clearTimeout(t); signal?.removeEventListener('abort', done); resolve(); }
   signal?.addEventListener('abort', done);
 });
+
+// A receiver's requests, LANES at once: a turn is waited for (in order,
+// 'now' before 'copy'), the request made, then the turn handed back.
+// take(priority, signal) -> release(); a copy holds at most COPY_LANES.
+export class Lanes {
+  constructor(lanes = LANES, copyLanes = COPY_LANES) {
+    this.lanes = lanes;
+    this.copyLanes = Math.max(1, Math.min(lanes, copyLanes));
+    this.busy = 0;
+    this.copying = 0;
+    this.waiting = { now: [], copy: [] };
+  }
+  take(priority = 'now', signal = null) {
+    return new Promise((resolve, reject) => {
+      const w = { priority, resolve, reject, signal };
+      if (signal) {
+        if (signal.aborted) { reject(new Error('Copy canceled')); return; }
+        w.onAbort = () => {
+          const q = this.waiting[priority], i = q.indexOf(w);
+          if (i >= 0) { q.splice(i, 1); reject(new Error('Copy canceled')); }
+        };
+        signal.addEventListener('abort', w.onAbort);
+      }
+      this.waiting[priority === 'copy' ? 'copy' : 'now'].push(w);
+      this.#next();
+    });
+  }
+  #next() {
+    while (this.busy < this.lanes) {
+      let w = this.waiting.now.shift();
+      if (!w && this.copying < this.copyLanes) w = this.waiting.copy.shift();
+      if (!w) return;
+      w.signal?.removeEventListener('abort', w.onAbort);
+      const copy = w.priority === 'copy';
+      this.busy++;
+      if (copy) this.copying++;
+      let done = false;
+      w.resolve(() => {
+        if (done) return;
+        done = true;
+        this.busy--;
+        if (copy) this.copying--;
+        this.#next();
+      });
+    }
+  }
+}
+const lanesByHost = new Map();
+export const lanesFor = (host) => {
+  if (!lanesByHost.has(host)) lanesByHost.set(host, new Lanes());
+  return lanesByHost.get(host);
+};
 
 async function get(url, { headers = {}, timeoutMs = LIST_TIMEOUT_MS, method = 'GET' } = {}) {
   const ctl = new AbortController();
@@ -113,7 +175,8 @@ async function headSize(url) {
 }
 
 // One file on the card, read like a Blob (size, slice(a, b).arrayBuffer(),
-// what mp4-demux.js and telemetry.js use) and by read(offset, length).
+// what mp4-demux.js and telemetry.js use: 'now' reads) and by
+// read(offset, length, {priority}) (a copy's: 'copy').
 export class HttpFile {
   constructor(host, { name, size, mtime = 0 }) {
     this.host = host;
@@ -124,9 +187,11 @@ export class HttpFile {
     this.stallMs = STALL_MS;
     this.giveUpMs = GIVE_UP_MS;
     this.waitMs = WAIT_MS;
+    this.piece = PIECE;
+    this.lanes = lanesFor(host);
     this.log = null;   // (message) for a read asked again
   }
-  async read(offset, length, { signal = null } = {}) {
+  async read(offset, length, { signal = null, priority = 'now' } = {}) {
     const end = Math.min(this.size, offset + length);
     const out = new Uint8Array(Math.max(0, end - offset));
     let at = 0, since = Date.now(), wait = this.waitMs;
@@ -135,7 +200,7 @@ export class HttpFile {
       const from = at;
       let why;
       try {
-        at = await this.#piece(out, offset, at, Math.min(out.length, at + PIECE), signal);
+        at = await this.#piece(out, offset, at, Math.min(out.length, at + this.piece), signal, priority);
       } catch (e) {
         if (/being recorded|answered 4\d\d|canceled/.test(e.message)) throw new Error(`${this.name} not read over the USB network: ${e.message}`);
         why = e.message;
@@ -152,7 +217,10 @@ export class HttpFile {
   }
   // One request for out[at, stop): streamed into out; returns how far it got
   // (a request that stalls is dropped, keeping what came).
-  async #piece(out, offset, at, stop, signal) {
+  // A turn of this receiver's lanes is waited for first: the stall timer
+  // runs only once the request is made.
+  async #piece(out, offset, at, stop, signal, priority) {
+    const release = await this.lanes.take(priority, signal);
     const ctl = new AbortController();
     const onAbort = () => ctl.abort();
     signal?.addEventListener('abort', onAbort);
@@ -189,6 +257,7 @@ export class HttpFile {
     } finally {
       clearTimeout(timer);
       signal?.removeEventListener('abort', onAbort);
+      release();
     }
   }
   slice(start = 0, end = this.size) {

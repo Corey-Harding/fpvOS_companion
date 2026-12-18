@@ -3,6 +3,8 @@
 // handed over as VideoFrames.
 //
 //   {type: 'open', file}         -> {type: 'ready', count, durationUs} | {type: 'error', message}
+//                                   (file: a Blob, or port-file.js's portFile() of
+//                                   a recording still on the receiver)
 //   {type: 'show', us, gen}      -> the picture at us: one {type: 'frame', frame, us, gen}
 //   {type: 'play', us, gen}      -> the pictures from us on, one 'frame' each, at
 //                                   most AHEAD not taken back yet ('took')
@@ -14,6 +16,7 @@
 import { readRecording, sampleUs } from './mp4-demux.js';
 import { SoftHevc, toVideoFrame } from './hevc.js';
 import { softStart } from './pipeline.js';
+import { openPortFile } from './port-file.js';
 
 const AHEAD = 4;
 // A jump decodes from this long before (the export's 2 s are for certain;
@@ -49,11 +52,14 @@ function indexAt(us) {
 // lie one after the other in the file): a few reads a second, not one a
 // picture.
 const BLOCK = 4 << 20;
+// From the receiver (a recording not copied yet): a smaller block, the first
+// picture sooner over the USB network.
+const REMOTE_BLOCK = 1 << 20;
 let block = null;   // {start, bytes}
 async function sample(i) {
   const s = rec.samples[i];
   if (!block || s.offset < block.start || s.offset + s.size > block.start + block.bytes.length) {
-    const start = s.offset, end = Math.min(file.size, Math.max(s.offset + s.size, start + BLOCK));
+    const start = s.offset, end = Math.min(file.size, Math.max(s.offset + s.size, start + (file.port ? REMOTE_BLOCK : BLOCK)));
     block = { start, bytes: new Uint8Array(await file.slice(start, end).arrayBuffer()) };
   }
   return block.bytes.subarray(s.offset - block.start, s.offset - block.start + s.size);
@@ -83,7 +89,8 @@ self.onmessage = async ({ data }) => {
     if (data.type === 'took') { inFlight = Math.max(0, inFlight - 1); wake?.(); return; }
     if (data.type === 'open') {
       job++;
-      file = data.file;
+      file?.close?.();
+      file = openPortFile(data.file);
       block = null;
       rec = null;
       opened = (async () => {

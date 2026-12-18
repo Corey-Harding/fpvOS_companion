@@ -898,7 +898,10 @@ function flatPng(w, h, [r, g, b]) {
 // delete fails), and one being written. Thumbnails: 202 + Retry-After the
 // first time each is asked (kestrel-gnd making it), then the picture; the
 // most asked for at once is kept (thumbsAtOnce).
-async function receiverServer({ noCard = false } = {}) {
+// slowMs: a read of more than 64 KB from a file's start (a copy's, not the
+// index's or the preview's) answered that late, for the editor to be seen
+// open before the copy is done.
+async function receiverServer({ noCard = false, slowMs = 60 } = {}) {
   const files = noCard ? new Map() : new Map(EXPORT_FIXTURES.map((n, i) => [n, { bytes: fs.readFileSync(path.join(root, 'test/fixtures/export', n)), mtime: 1797258600 + (i >> 1) * 1800 }]));
   const DEL1 = 'fpvOS_20261201_110000.mp4', DEL2 = 'fpvOS_20261201_100000.mp4', NOW = 'fpvOS_20261214_160000.mp4';
   if (!noCard) for (const n of [DEL1, DEL2]) files.set(n, { bytes: Buffer.alloc(4096, 1), mtime: 1796112000 });
@@ -958,7 +961,7 @@ async function receiverServer({ noCard = false } = {}) {
     if (m) { res.statusCode = 206; res.setHeader('Content-Range', `bytes ${a}-${b}/${f.bytes.length}`); }
     res.setHeader('Content-Length', b - a + 1);
     // each read a little late, for the copy's progress to be seen
-    setTimeout(() => res.end(req.method === 'HEAD' ? undefined : f.bytes.subarray(a, b + 1)), m ? 60 : 0);
+    setTimeout(() => res.end(req.method === 'HEAD' ? undefined : f.bytes.subarray(a, b + 1)), !m ? 0 : a === 0 && b - a + 1 > 65536 ? slowMs : 60);
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   return { host: `http://127.0.0.1:${server.address().port}`, seen, stats, files, DEL1, DEL2, NOW,
@@ -1016,7 +1019,7 @@ async function exportView() {
   const dvr = (code) => js(`import('/export/export-view.js').then(async (m) => ${code})`);
   const readBack = (out) => `(async () => { const o = ${out}; const d = await import('/export/mp4-demux.js');
     const rec = o.blob && await d.readRecording(o.blob); return { ok: o.ok, message: o.message, count: rec && rec.count, width: rec && rec.width, us: rec && rec.durationUs }; })()`;
-  const rx = await receiverServer();
+  const rx = await receiverServer({ slowMs: 2500 });
   try {
     await cdp('Page.navigate', { url: `${base}?dvrHost=${encodeURIComponent(rx.host)}#home` });
     await until("document.readyState === 'complete'", 10000, 'page');
@@ -1041,7 +1044,19 @@ async function exportView() {
     await js(`${card(HEVC)}.click()`);
     await until("!document.querySelector('#dvr-copy-panel').hidden && /elapsed/.test(document.querySelector('#dvr-copy-time').textContent)", 5000, 'copy shown');
     await shot('dvr-copy');
-    await until("!document.querySelector('#dvr-edit-panel').hidden && document.querySelector('#export-name').textContent === " + JSON.stringify(HEVC), 30000, 'copied, editor');
+    await until("!document.querySelector('#dvr-edit-panel').hidden && document.querySelector('#export-name').textContent === " + JSON.stringify(HEVC), 30000, 'opened, editor');
+    // opened before it is copied: its index read by ranges, played in software
+    // from the receiver, the copy's progress under it, the export waiting for it
+    const early = await js(`({ copying: !document.querySelector('#dvr-bg-copy').hidden, line: document.querySelector('#dvr-bg-copy').textContent,
+      go: document.querySelector('#export-go').disabled, sub: document.querySelector('#export-go-sub').textContent,
+      facts: document.querySelector('#export-facts').textContent })`);
+    if (!early.copying || !/^Copying to this computer: \d+%/.test(early.line) || !early.go || !/^Once copied/.test(early.sub) || !/1920×1080/.test(early.facts)) {
+      fail.push(`DVR: not opened early ${JSON.stringify(early)}`);
+    }
+    await until("import('/export/export-view.js').then((m) => m.previewState().mode === 'software' && m.previewState().drawn > 0 && m.previewState().copying !== null)", 8000, 'its first picture, from the receiver, before the copy');
+    await shot('dvr-open-early');
+    // copied: the browser's own player, from the copy, the export offered
+    await until("document.querySelector('#dvr-bg-copy').hidden && import('/export/export-view.js').then((m) => m.previewState().mode === 'video')", 15000, 'copied, played from the copy');
     if (!rx.seen.some((l) => new RegExp(`^GET /dvr/${HEVC}.telemetry.jsonl bytes=0-`).test(l)) || !rx.seen.some((l) => new RegExp(`^GET /dvr/${HEVC} bytes=0-`).test(l))) {
       fail.push(`DVR: not copied by ranges (${rx.seen.join('; ')})`);
     }

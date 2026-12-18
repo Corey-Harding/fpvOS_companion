@@ -2,9 +2,19 @@
 // the export (WebCodecs runs in a worker, and plays files, not URLs on the
 // receiver): in the origin's private file system where there is one, else in
 // memory. remote is read like receiver-http.js's HttpFile: name, size,
-// lastModified, read(offset, length).
+// lastModified, read(offset, length, {signal, priority}).
+//
+// CHUNK bytes a read, `ahead` reads in flight: a receiver's COPY_LANES (all
+// its lanes but the one kept for the editor's own reads). Measured on a P1
+// Nano VRX, a 440 MB recording, from a Mac (2026-12-18), the old server
+// (a chunk of the file read per turn of its one thread): 4 reads of 1 MB,
+// 6.7 MB/s. kestrel-gnd's sender thread (sendfile, a send buffer shared out):
+// see the numbers in docs/EXPORT.md.
 
-export async function copyToComputer(remote, { onProgress = () => {}, signal = null, chunk = 1 << 20, ahead = 4 } = {}) {
+export const CHUNK = 4 << 20;
+
+export async function copyToComputer(remote, { onProgress = () => {}, signal = null, chunk = CHUNK,
+  ahead = remote.lanes?.copyLanes ?? 4 } = {}) {
   let writable = null, handle = null;
   try {
     const root = await navigator.storage?.getDirectory?.();
@@ -23,7 +33,7 @@ export async function copyToComputer(remote, { onProgress = () => {}, signal = n
   const ctl = new AbortController();
   const stop = () => ctl.abort();
   signal?.addEventListener('abort', stop);
-  const read = (at) => remote.read(at, Math.min(chunk, remote.size - at), { signal: ctl.signal });
+  const read = (at) => remote.read(at, Math.min(chunk, remote.size - at), { signal: ctl.signal, priority: 'copy' });
   const inFlight = starts.slice(0, ahead).map(read);
   inFlight.forEach((p) => p.catch(() => {}));   // awaited in order below
   try {

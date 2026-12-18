@@ -5,6 +5,8 @@
 // Pictures come as fast as the decoder makes them: played in time when it
 // keeps up, else as they come (slower than real time), never skipped
 // mid-decode.
+import { portFile } from './port-file.js';
+
 export class SoftPlayer {
   constructor(canvas, { onFrame = () => {}, onState = () => {}, onError = () => {} } = {}) {
     this.canvas = canvas;
@@ -28,8 +30,14 @@ export class SoftPlayer {
     this.ready = new Promise((ok, no) => { this.readyOk = ok; this.readyNo = no; });
     this.raf = 0;
   }
+  // file: a Blob, or a Blob-like the page reads for the worker (a recording
+  // still on the receiver: port-file.js).
   open(file) {
-    this.worker.postMessage({ type: 'open', file });
+    if (typeof Blob !== 'undefined' && file instanceof Blob) this.worker.postMessage({ type: 'open', file });
+    else {
+      const f = portFile(file);
+      this.worker.postMessage({ type: 'open', file: f }, [f.port]);
+    }
     return this.ready;
   }
   get currentTime() { return this.us / 1e6; }

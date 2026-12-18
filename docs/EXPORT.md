@@ -42,10 +42,16 @@ Where the HUD comes from depends on the recording:
    receiver…"). Without the receiver: take the microSD card out and **Open a folder** (the card's root,
    where the receiver writes `fpvOS_<date>_<time>.mp4`), or **Pick files**
    (recordings and their `.telemetry.jsonl`).
-2. Click a recording. One on the receiver is first copied to this computer
-   (into the browser's private storage for this page, with its HUD data; one
-   copy kept at a time): percent, time elapsed and left, size and rate;
-   Cancel goes back to the list. A folder's opens at once.
+2. Click a recording. One on the receiver opens as soon as its HUD data is
+   copied and its index read (a second or so, whatever its length): the
+   editor shows its length, timeline and HUD, and plays it in software
+   straight from the receiver, the pictures shown read by ranges. Meanwhile
+   it is copied to this computer behind the editor (into the browser's
+   private storage for this page; one copy kept at a time), its progress
+   under the player (percent, size, rate, time left). Once copied it plays
+   in the browser's own player from where it was, the filmstrip and the gyro
+   are read, and Export is offered (until then it says "Once copied"). A
+   folder's opens at once.
 3. The editor: it plays with its HUD over it, a settings sheet beside it.
    - **One timeline** under the player, as in QuickTime: a play button
      (and Space), a filmstrip of the recording's pictures along it
@@ -93,7 +99,7 @@ bytes):
   data's size in bytes (0 for none; from a kestrel-gnd that does not say, a
   HEAD asks). The one being written is left out.
 - `GET /dvr/<name>` with Range reads a recording or its
-  `.mp4.telemetry.jsonl`, 1 MiB a request (some 14 MB/s measured from a Mac).
+  `.mp4.telemetry.jsonl`, 4 MiB a request at most (see "Reads" below).
 - `GET /thumb/<name>`: its thumbnail, made by the receiver on demand (202
   with `Retry-After: 1` until it is ready, which an `<img>` sees as an
   error). The page shows a gray card meanwhile and asks again a second later,
@@ -122,6 +128,36 @@ it got to (six requests in a row bringing nothing stop the copy, saying
 so). The copy screen says when the receiver is slow to answer. Where no
 receiver answers, the page says so, with Refresh and Open a folder.
 `?dvrHost=` points it at another address (the browser check's server).
+
+### Reads
+
+All of a receiver's requests go through its lanes (`Lanes` in
+`receiver-http.js`): six at once, as many as a browser opens to one host over
+HTTP/1.1 (a seventh would wait inside the browser, unseen, while its stall
+timer runs). A copy (`copies.js`) reads 4 MiB pieces, five in flight, written
+in order; the sixth lane is kept for the editor (the index, the pictures
+shown while copying), whose reads also go before any copy read still
+waiting. A read that stalls is asked again from the exact byte it got to.
+
+Measured on a P1 Nano VRX from a Mac, a 440 MB recording (364 s), over its
+USB network (CDC-NCM):
+
+- before (kestrel-gnd reading 64 KiB a turn on its one thread; this page
+  copying with four 1 MiB reads, then opening): copied in 63 s (6.7 MB/s),
+  the preview only then; kestrel-gnd's CPU from 15 to 35-48 % of its two
+  cores, the screen's late pictures from 1.5 to 4-8 %;
+- the USB network's round trip grows from 1 ms to some 18 ms under load,
+  which holds one connection with a small send buffer to a few MB/s;
+  kestrel-gnd on the Nano alone serves ~15 MB/s from the card;
+- after (kestrel-gnd's sender thread, dvr-web-speed 119a1463; these lanes):
+  copied in 37 s from Node (11.5 MB/s), 42 s in Chrome (10.6 MB/s); in
+  Chrome the editor open 1.1 s after the click and the first picture drawn
+  (software, from the receiver) at 3.5 s, whatever the length;
+  kestrel-gnd's CPU 30-38 % while copying, about half as much a megabyte;
+  the screen's late pictures still 3-9 % while copying (0.7-2 % idle), with
+  the camera brought back into step a few times: the USB network's own work
+  (the NCM gadget, TCP), not the sender, which runs at nice 10. A rate cap on
+  the receiver would trade copy speed for it; not done.
 
 The served page on `https://` reading `http://192.168.3.1` is mixed content:
 Chrome allows it only through its local network access permission, other
@@ -399,19 +435,28 @@ and demuxer are this repository's own.
   `telemetry`, and from HEAD for an older one), read by ranges byte for
   byte, a recording being written left out, a missing file said, no server
   is null; a list answered 3 s late; reads whose last 4 KB never come (each
-  goes on from the byte it got to, none asking more than 1 MiB); a receiver
+  goes on from the byte it got to, none asking more than a piece); a receiver
   that stops answering, a copy canceled; the card's space and the recording
   being written in the list (no space said: none; no card: said, no
   space); deleting (gone with its
   HUD data, 409 while recording, 404, a 500 with the receiver's reason, no
   receiver).
+- `node --test test/receiver-reads.test.mjs`: the lanes (six at once, a copy
+  five, the editor's reads first, a canceled wait); a copy against a slow
+  local receiver (five copy reads at once, never more than six, the
+  editor's small reads meanwhile not waiting behind it); a worker's file
+  read through the page (`port-file.js`), errors said; a recording's index
+  read by ranges through it (a few small reads, not the file).
 - `test/browser-check.mjs` → `exportView()`: a receiver web server on another
   port allowing only the page's origin (CORS, preflight), the samples on its
   card: the Gallery card on the home page, the gallery (the order, the space, the
   Recording and HUD badges, no trash on the one being written; thumbnails
   answered 202 first, then shown, eight requests for four, three at once at
-  most; the one being written does not open), one clicked, copied
-  by ranges with its progress, the editor, trimmed to its middle second and
+  most; the one being written does not open), one clicked: its HUD data
+  copied with its progress, then the editor before the recording is copied
+  (its facts from the index, its first picture drawn in software from the
+  receiver, the copy's progress under it, Export waiting "Once copied"),
+  then copied (the browser's own player, from the copy), the editor, trimmed to its middle second and
   exported with its HUD (60 pictures, 1.0 s); the other exported without the
   HUD (120); read back (skipped with a note in a Chromium without H.265);
   deleting one (the confirmation's words, Cancel keeps it, OK deletes it);
