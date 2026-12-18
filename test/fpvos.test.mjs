@@ -204,6 +204,7 @@ function fakeSession(image, opts = {}) {
     link: { closed: Promise.resolve(), close: async () => {}, reopen: async () => {} },
     async request(cmd, payload) {
       calls.push(cmd);
+      if (cmd === CMD.REMOTE_UPGRADE) received = 0;
       if (cmd === CMD.FILE_END && opts.lostEnd) throw new TimeoutError();
       const p = Buffer.alloc(cmd === CMD.FILE_END || cmd === CMD.FILE_DATA ? 80 : cmd === CMD.UPGRADE_STATUS ? 72 : 68);
       if (cmd === CMD.REBOOT) p.write('OK', 4);
@@ -217,6 +218,18 @@ function fakeSession(image, opts = {}) {
         p.write('set, and kept by the battery clock', 4);
       }
       if (cmd === CMD.FILE_DATA || cmd === CMD.FILE_END) {
+        const dataN = calls.filter((c) => c === CMD.FILE_DATA).length;
+        const stalled = opts.stall && cmd === CMD.FILE_DATA && dataN >= opts.stall.at
+          && dataN < opts.stall.at + opts.stall.then.length;
+        if (stalled) {
+          const step = opts.stall.then[dataN - opts.stall.at];
+          if (step === 'timeout') throw new TimeoutError('The unit did not answer FILE_DATA.');
+          if (step === 'crc') {
+            p.writeUInt32LE(payload?.length ?? 0, 0); p.writeUInt32LE(received, 4); p.writeUInt32LE(image.bytes.length, 8);
+            p.writeInt32LE(-1, 12); p.write('CRC mismatch', 16);
+            return { crcOk: true, payload: p };
+          }
+        }
         received += payload?.length ?? 0;
         p.writeUInt32LE(payload?.length ?? 0, 0); p.writeUInt32LE(received + (opts.badCount ? 1 : 0), 4); p.writeUInt32LE(image.bytes.length, 8);
         p.write(cmd === CMD.FILE_END ? 'transfer verified; query status' : 'OK', 16);
@@ -466,4 +479,27 @@ test('fpvOS install: a status not answered is asked for again; a unit silent for
   silent.ctx.session.request = async () => { if (silent.asked.push(1) === 1) return status(40, 3); t.mock.timers.tick(8000); throw new TimeoutError('The unit did not answer UPGRADE_STATUS.'); };
   await assert.rejects(FPVOS_INSTALL(silent.ctx), TimeoutError);
   assert.ok(silent.asked.length >= 8 && silent.asked.length <= 10, `${silent.asked.length} tries`);
+});
+
+test('a mid-transfer stall feeds the stuck chunk and resumes without a restart', async () => {
+  const image = await prepareFirmware(new File([bundle()], 'fpvos.fwu'));
+  // A killed write left the unit's reader waiting for the tail of chunk 3: the
+  // first resend completes that shifted read (CRC mismatch), the second lands
+  // on a clean frame boundary, and the bundle resumes from chunk 4.
+  const session = fakeSession(image, { stall: { at: 3, then: ['timeout', 'crc'] } });
+  const result = await flashFirmware(session, FPVOS_AR9311, image, { info });
+  assert.equal(result.firmware, image.parsed.sha256);
+  assert.equal(session.calls.filter((c) => c === CMD.FILE_DATA).length, Math.ceil(image.bytes.length / 128) + 2);
+  assert.equal(session.calls.filter((c) => c === CMD.REMOTE_UPGRADE).length, 1);
+  assert.equal(session.calls.filter((c) => c === CMD.FILE_START).length, 1);
+});
+
+test('a receiver that stops answering mid-bundle is reset and the bundle restarts', async () => {
+  const image = await prepareFirmware(new File([bundle()], 'fpvos.fwu'));
+  const session = fakeSession(image, { stall: { at: 3, then: ['timeout', 'timeout', 'timeout'] } });
+  const result = await flashFirmware(session, FPVOS_AR9311, image, { info });
+  assert.equal(result.firmware, image.parsed.sha256);
+  assert.equal(session.calls.filter((c) => c === CMD.REMOTE_UPGRADE).length, 2);
+  assert.equal(session.calls.filter((c) => c === CMD.FILE_START).length, 2);
+  assert.equal(session.calls.filter((c) => c === CMD.FILE_END).length, 1);
 });
